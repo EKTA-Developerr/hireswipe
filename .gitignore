@@ -1,0 +1,6 @@
+db_config.php
+config.local.php
+data.php
+data.php.*
+uploads/*
+!uploads/.htaccess
