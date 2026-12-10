@@ -49,7 +49,7 @@ if (!defined('GOOGLE_CLIENT_SECRET')) define('GOOGLE_CLIENT_SECRET', '');
 /* =====================================================================
    STORAGE  (MySQL database through PDO, settings in db_config.php)
    ===================================================================== */
-require_once __DIR__ . '/db_config.php';
+require_once __DIR__ . (is_file(__DIR__ . '/db_config.php') ? '/db_config.php' : '/db_config.sample.php');   // no db_config.php yet: XAMPP defaults (root, empty password)
 const EKTA_JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
 
 /* friendly error page when MySQL cannot be reached */

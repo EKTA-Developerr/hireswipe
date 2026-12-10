@@ -5,7 +5,7 @@ Swipe-style job matching for employers and job seekers. PHP 8 + MySQL, mobile-fi
 ## Run it (XAMPP / WAMP)
 1. Start **Apache** and **MySQL**.
 2. Put this folder in `htdocs/Ekta`.
-3. If needed, copy `db_config.sample.php` to `db_config.php` and set host / user / password (XAMPP default: `root`, empty password).
+3. Nothing to configure for XAMPP (default `root`, empty password is used). If your MySQL has a password, copy `db_config.sample.php` to `db_config.php` and edit it.
 4. Open `http://localhost/Ekta/signup.php` – the database `ekta` and all tables are created on the first page load.
    (Or import `database.sql` in phpMyAdmin: tables + industries + sample data.)
 5. Optional sample data: open `http://localhost/Ekta/seed_demo.php` (copies demo pictures/logos/CV into `uploads/`).
