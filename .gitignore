@@ -4,3 +4,4 @@ data.php
 data.php.*
 uploads/*
 !uploads/.htaccess
+ekta_error.log

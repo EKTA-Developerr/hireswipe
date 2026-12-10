@@ -5,16 +5,27 @@ date_default_timezone_set('Asia/Kolkata');
 /* Never show raw PHP / database errors to users (NFR "Reliability") */
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
-function ekta_friendly_error() {
+function ekta_is_local() { return in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true); }
+function ekta_log($msg) { @file_put_contents(__DIR__ . '/ekta_error.log', '[' . date('Y-m-d H:i:s') . '] ' . $msg . "\n", FILE_APPEND); error_log('[Ekta] ' . $msg); }
+function ekta_friendly_error($detail = '') {
     if (!headers_sent()) http_response_code(500);
     $ajax = (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'json') !== false) || (isset($_SERVER['HTTP_X_REQUESTED_WITH']));
     if ($ajax) { echo json_encode(['ok' => false, 'msg' => 'Something went wrong please try again later.']); return; }
+    // on your own computer (localhost) the real reason is shown so it can be fixed; visitors on a live server only see the friendly text
+    $dev = ($detail !== '' && ekta_is_local()) ? '<p style="text-align:left;background:#f7f6fd;border-radius:12px;padding:12px;font:12px/1.5 monospace;color:#475569;word-break:break-word"><b>Developer info (only shown on localhost):</b><br>' . htmlspecialchars($detail, ENT_QUOTES, 'UTF-8') . '</p>' : '';
     echo '<!DOCTYPE html><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Error</title>'
        . '<body style="font-family:Segoe UI,Arial,sans-serif;background:#f3f1fb;margin:0;padding:24px"><div style="max-width:480px;margin:10vh auto;background:#fff;border-radius:22px;padding:28px;text-align:center;box-shadow:0 10px 30px rgba(60,40,120,.12)">'
-       . '<div style="font-size:42px">😕</div><h2 style="margin:8px 0;color:#5b21b6">Something went wrong please try again later.</h2>'
+       . '<div style="font-size:42px">😕</div><h2 style="margin:8px 0;color:#5b21b6">Something went wrong please try again later.</h2>' . $dev
        . '<p><a href="javascript:history.back()" style="color:#6a11cb">Go back</a></p></div></body>';
 }
-set_exception_handler(function ($e) { error_log('[Ekta] ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine()); ekta_friendly_error(); });
+set_exception_handler(function ($e) { $m = get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine(); ekta_log($m); ekta_friendly_error($m); });
+register_shutdown_function(function () {      // fatal errors (not exceptions) end up here
+    $e = error_get_last();
+    if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        $m = 'Fatal: ' . $e['message'] . ' @ ' . basename($e['file']) . ':' . $e['line']; ekta_log($m);
+        if (!headers_sent()) { ob_get_level() && @ob_end_clean(); ekta_friendly_error($m); }
+    }
+});
 
 /* Signed-in users stay signed in until they sign out (A3): 30-day cookie */
 ini_set('session.gc_maxlifetime', (string)(86400 * 30));
