@@ -1,57 +1,53 @@
 <?php
 require 'config.php';
 require_login();
-require_role('work');
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok() && ($_POST['action'] ?? '') === 'reset') {
-    $uid = $_SESSION['user_id'];
-    db_update(function (&$d) use ($uid) {
-        $i = user_index($d, $uid);
-        if ($i === null) return;
-        $d['users'][$i]['swipes'] = [];
-        $d['users'][$i]['applied'] = [];
-        $d['users'][$i]['invites'] = [];
-        $d['users'][$i]['invites_seeded'] = false;
-        seed_invites($d['users'][$i]);
+$u = require_role('work', false);
+$p = $u['profile'];
+$d = db_load();
+$flash = flash_get();
+if (($_SERVER['REQUEST_METHOD'] === 'POST') && csrf_ok() && ($_POST['action'] ?? '') === 'reset') {
+    $uid = $u['id'];
+    db_update(function (&$dd) use ($uid) {
+        $i = user_index($dd, $uid);
+        $dd['users'][$i]['swipes'] = [];
+        foreach ($dd['applications'] as $k => $a) if ((string)$a['seeker_id'] === (string)$uid && empty($a['applied'])) unset($dd['applications'][$k]);
+        $dd['applications'] = array_values($dd['applications']);
     });
-    header('Location: profile.php?done=1');
+    flash_set('Your skipped and liked jobs were reset.');
+    header('Location: profile.php');
     exit;
 }
-
-$u = current_user();
-if (!profile_done($u)) { header('Location: setup.php'); exit; }
-$p = $u['profile'];
-function line($k, $v) { echo '<div class="kv"><span>' . e($k) . '</span><b>' . e($v) . '</b></div>'; }
+function line($k, $v) { if ($v === '' || $v === null) return; echo '<div class="kv"><span>' . e($k) . '</span><b>' . e($v) . '</b></div>'; }
 
 app_head('Profile');
+profile_header($u, $flash);
 ?>
-<div class="prof-top">
-  <?= avatar_html($u, 'avatar big') ?>
-  <h1><?= e($u['name']) ?></h1>
-  <div class="muted"><?= e($p['location']) ?></div>
-</div>
-
-<?php if (isset($_GET['done'])): ?><div class="success">Swipes and applications were reset.</div><?php endif; ?>
-
 <div class="panel">
   <?php
   line('Age', $p['age']);
+  line('Location', $p['location']);
   line('Nationality', $p['nationality']);
   line('Qualification', $p['qualification']);
-  line('Experience', $p['experience']);
-  line('Expected salary', '₹' . number_format($p['salary']) . ' / month');
-  line('Employment type', implode(', ', $p['emp_types']));
+  line('Tickets', implode(', ', array_map(fn($t) => $t['name'], $p['tickets'] ?? [])));
+  line('Experience', exp_text($p['experience'] ?? ''));
+  line('Expected salary', money($p['salary']) . ' / month');
+  line('Employment type', seeker_emp($p));
   line('Industries', implode(', ', $p['industries']));
+  line('Work type', $p['work_type'] ?? '');
+  line('Looks for', implode(', ', $p['looking_for'] ?? []));
+  line('About', $p['about'] ?? '');
   line('Email', $u['email']);
-  line('Phone', $u['phone']);
+  line('Phone', $u['phone'] ?? '');
   ?>
-  <div class="kv"><span>CV</span><b><a href="file.php?t=cv"><?= e($p['cv_name'] ?? 'Download CV') ?></a></b></div>
+  <div class="kv"><span>CV</span><b><a href="file.php?t=cv"><?= e($p['cv_name'] ?? 'Download CV') ?></a> <small class="muted">(<?= e(file_size_text((int)($p['cv_size'] ?? 0))) ?>)</small></b></div>
 </div>
-
-<a class="btn" href="setup.php">Edit profile</a>
-<form method="post" onsubmit="return confirm('Clear all swipes and applications?')">
-  <?= csrf_field() ?><input type="hidden" name="action" value="reset">
-  <button class="btn ghost">Reset swipes and applications</button>
+<form method="post" action="profile_media.php" enctype="multipart/form-data" class="cvform">
+  <?= csrf_field() ?><input type="hidden" name="action" value="cv">
+  <label class="btn ghost">📄 Update CV<input type="file" name="cv" accept="application/pdf,.pdf" hidden onchange="this.form.submit()"></label>
 </form>
-<p class="center"><a href="logout.php">Log out</a></p>
-<?php app_foot('profile', count($u['invites'] ?? []));
+<?php profile_menu(); ?>
+<form method="post" onsubmit="return confirm('Reset your skipped and liked jobs?')">
+  <?= csrf_field() ?><input type="hidden" name="action" value="reset">
+  <button class="btn ghost">Reset skipped jobs</button>
+</form>
+<?php app_foot('profile', pending_invites($d, $u['id']));

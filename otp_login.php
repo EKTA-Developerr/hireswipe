@@ -5,7 +5,9 @@ $step = isset($_SESSION['otp_phone']) ? 2 : 1;
 
 if (isset($_GET['change'])) { unset($_SESSION['otp_phone']); header('Location: otp_login.php'); exit; }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok()) {
+    $error = 'Your session expired. Please try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'send') {
@@ -33,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $phone = $_SESSION['otp_phone'] ?? '';
         $code  = trim($_POST['otp'] ?? '');
         if (!preg_match('/^\d{6}$/', $code)) {
-            $errors['otp'] = 'OTP must be exactly 6 digits.';
+            $errors['otp'] = 'Enter a valid OTP.';
         } else {
             $d = db_load();
             $idx = $phone;
@@ -52,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $d['otps'][$idx]['attempts']++;
                 db_save($d);
-                $error = 'Wrong OTP.';
+                $errors['otp'] = 'Enter a valid OTP.';
             }
         }
     }
@@ -62,6 +64,7 @@ if ($error) echo '<div class="error">' . e($error) . '</div>';
 if ($info)  echo '<div class="success">' . e($info) . '</div>';
 if ($step === 1): ?>
 <form method="post" novalidate>
+  <?= csrf_field() ?>
   <input type="hidden" name="action" value="send">
   <input type="tel" name="phone" placeholder="Registered phone number"<?= cls($errors,'phone') ?> required>
   <?= err($errors,'phone') ?>
@@ -70,6 +73,7 @@ if ($step === 1): ?>
 <?php else: ?>
 <p style="font-size:14px">OTP sent to <b><?= e($_SESSION['otp_phone'] ?? '') ?></b></p>
 <form method="post" novalidate>
+  <?= csrf_field() ?>
   <input type="hidden" name="action" value="verify">
   <input type="text" name="otp" placeholder="Enter 6-digit OTP" maxlength="6"<?= cls($errors,'otp') ?> required>
   <?= err($errors,'otp') ?>

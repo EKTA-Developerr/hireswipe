@@ -16,22 +16,22 @@ app_head('Find candidates');
 app_topbar($u, $d, 'Hi ' . explode(' ', $u['name'])[0], 'Find candidates');
 search_box('Search user name');
 ?>
-<a class="shortlink" href="shortlist.php">⭐ Shortlist <b><?= $shortN ?></b> ›</a>
-<div class="swipe-tip"><span>← Swipe left to reject</span><span>Swipe right to select →</span></div>
+<a class="shortlink" href="shortlist.php">⭐ Interested <b><?= $shortN ?></b> ›</a> <a class="shortlink" href="search.php">🔎 Search people</a>
+<div class="swipe-tip"><span>← Swipe left to reject</span><span>Swipe right: interested →</span></div>
 
 <div class="deck cand" id="deck"></div>
 
 <div class="actions" id="actions">
   <button class="round no" id="btnNo" aria-label="Reject candidate">✕</button>
   <button class="round undo" id="btnUndo" aria-label="Undo last swipe" disabled>↶</button>
-  <button class="round yes" id="btnYes" aria-label="Select candidate">✓</button>
+  <button class="round yes" id="btnYes" aria-label="Interested in candidate">✓</button>
 </div>
 
 <div class="empty" id="empty" style="display:none">
   <div class="empty-ic" id="emptyIc">🎉</div>
-  <h3 id="emptyTitle">You've seen everyone</h3>
-  <p id="emptyMsg">Check your shortlist for the candidates you selected.</p>
-  <a class="btn" id="emptyBtn" href="shortlist.php">Open shortlist</a>
+  <h3 id="emptyTitle">No data found</h3>
+  <p id="emptyMsg">You have seen every candidate for now. Search people to invite them.</p>
+  <a class="btn" id="emptyBtn" href="search.php">Search people</a>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -67,7 +67,7 @@ function cardHTML(c) {
   return `<div class="cphoto">${photo}
       <div class="cover"><div class="cname">${esc(c.name)}${c.age ? ', ' + c.age : ''}</div>
         <div class="cloc">📍 ${esc(c.location)}</div></div>
-      <div class="stamp yes">SELECT</div><div class="stamp no">REJECT</div>
+      <div class="stamp yes">INTERESTED</div><div class="stamp no">REJECT</div>
     </div>
     <div class="cbody">
       <div class="tags">${c.industries.map(i => '<span>🏢 ' + esc(i) + '</span>').join('')}</div>
@@ -75,7 +75,7 @@ function cardHTML(c) {
         <div><small>Experience</small><b>${esc(c.experience)}</b></div>
         <div><small>Expected salary</small><b class="sal">${money(c.salary)}<em>/mo</em></b></div>
       </div>
-      <div class="cmeta">🎓 ${esc(c.qualification)} · ${esc(c.emp_types.join(', '))}</div>
+      <div class="cmeta">🎓 ${esc(c.qualification)}${c.emp_types.length ? ' · ' + esc(c.emp_types.join(', ')) : ''}</div>
     </div>`;
 }
 
@@ -99,12 +99,12 @@ function render() {
   if (!show) {
     const filtered = f && f.active() && left > 0;
     document.getElementById('emptyIc').textContent    = filtered ? '🔎' : (ALL.length ? '🎉' : '👥');
-    document.getElementById('emptyTitle').textContent = filtered ? 'No candidates match' : (ALL.length ? "You've seen everyone" : 'No candidates yet');
+    document.getElementById('emptyTitle').textContent = filtered ? 'No candidates match' : 'No data found';
     document.getElementById('emptyMsg').textContent   = filtered ? 'Try a different name, location or industry.'
-                                                       : (ALL.length ? 'Check your shortlist for the candidates you selected.' : 'Job seekers will appear here once they finish their profile.');
+                                                       : (ALL.length ? 'You have seen every candidate for now. Search people to invite them.' : 'User not found. Job seekers will appear here once they finish their profile.');
     const btn = document.getElementById('emptyBtn');
     if (filtered) { btn.textContent = 'Clear search'; btn.href = '#'; btn.onclick = e => { e.preventDefault(); f.clear(); }; }
-    else { btn.textContent = 'Open shortlist'; btn.href = 'shortlist.php'; btn.onclick = null; }
+    else { btn.textContent = 'Search people'; btn.href = 'search.php'; btn.onclick = null; }
     return;
   }
   for (let i = Math.min(vis.length, 3) - 1; i >= 0; i--) {
@@ -138,6 +138,7 @@ function attach(el) {
     drag = false; el.style.transition = '';
     if (dx > 100) fly(el, 'right');
     else if (dx < -100) fly(el, 'left');
+    else if (Math.abs(dx) < 6) location.href = 'candidate.php?id=' + visible()[0].id;     // a tap opens the full profile
     else { el.style.transform = 'translateY(0) scale(1)'; stamps(el, 0); }
   };
   el.addEventListener('pointerup', end);
@@ -162,7 +163,7 @@ function fly(el, dir) {
   el.style.opacity = 0;
   save(c.id, dir).then(r => {
     if (!r.ok) toast('Could not save. Please refresh.');
-    else toast(dir === 'right' ? '✓ Selected ' + c.name : '✕ Rejected ' + c.name);
+    else toast(dir === 'right' ? (r.match ? "It's a match with " + c.name + '!' : '✓ Interested in ' + c.name) : '✕ Rejected ' + c.name);
   }).catch(() => toast('No connection. Your last swipe may not be saved.'));
   setTimeout(() => { done.add(c.id); swiped.push(c.id); busy = false; render(); }, 320);
 }

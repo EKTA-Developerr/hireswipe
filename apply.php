@@ -1,59 +1,76 @@
 <?php
+/* Job seeker: Apply tab = Invited | Applied | More jobs for you (client doc E1-E7) */
 require 'config.php';
 require_login();
-require_role('work');
+$u = require_role('work');
+$uid = $u['id'];
 $tab = $_GET['tab'] ?? 'invites';
 if (!in_array($tab, ['invites', 'applied', 'more'], true)) $tab = 'invites';
 
 /* ---------- actions (POST then redirect) ---------- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok()) {
-    $job = job_by_id($_POST['job_id'] ?? '');
     $act = $_POST['action'] ?? '';
-    $uid = $_SESSION['user_id'];
     $msg = '';
-    if ($job) {
-        db_update(function (&$d) use ($uid, $job, $act, &$msg) {
-            $i = user_index($d, $uid);
-            if ($i === null) return;
-            $u = &$d['users'][$i];
-            if ($act === 'accept')  { apply_to($u, $job['id'], 'invitation'); $msg = 'Applied to ' . $job['title']; }
-            if ($act === 'apply')   { apply_to($u, $job['id'], 'more');       $msg = 'Applied to ' . $job['title']; }
-            if ($act === 'decline') {
-                $u['invites'] = array_values(array_filter($u['invites'] ?? [], fn($iv) => $iv['job_id'] !== $job['id']));
-                $msg = 'Invitation declined';
-            }
-            if ($act === 'withdraw') {
-                $u['applied'] = array_values(array_filter($u['applied'] ?? [], fn($a) => $a['job_id'] !== $job['id']));
-                unset($u['swipes'][$job['id']]);
-                $msg = 'Application withdrawn';
-            }
-        });
-    }
-    $to = $_POST['tab'] ?? $tab;
-    $ind = (string)($_POST['industry'] ?? '');
-    header('Location: apply.php?tab=' . urlencode($to) . ($ind !== '' ? '&industry=' . urlencode($ind) : '') . '&msg=' . urlencode($msg));
+    db_update(function (&$d) use ($uid, $act, &$msg) {
+        $job = job_by_id($_POST['job_id'] ?? '', $d);
+        if ($act === 'accept' || $act === 'decline') {
+            $ok = invitation_respond($d, $uid, $_POST['inv_id'] ?? '', $act === 'accept');
+            $msg = !$ok ? 'This invitation is no longer available.' : ($act === 'accept' ? 'Congratulations! Job accepted!' : 'Application rejected');
+        } elseif ($act === 'apply' && $job && !$job['deleted'] && !$job['closed']) {
+            seeker_apply($d, $uid, $job, 'more');
+            $msg = 'Applied to ' . $job['title'];
+        } elseif ($act === 'withdraw' && $job) {
+            $a = app_index($d, $job['id'], $uid);
+            if ($a !== null) { $d['applications'][$a]['applied'] = false; $d['applications'][$a]['updated_at'] = time(); }
+            $msg = 'Application withdrawn';
+        }
+    });
+    header('Location: apply.php?tab=' . urlencode($_POST['tab'] ?? $tab) . '&msg=' . urlencode($msg));
     exit;
 }
 
-$u = current_user();
-if (!profile_done($u)) { header('Location: setup.php'); exit; }
+$d = db_load();
 $p = $u['profile'];
-$invites = $u['invites'] ?? [];
-$applied = array_reverse($u['applied'] ?? []);
 $msg = $_GET['msg'] ?? '';
+$q = trim((string)($_GET['q'] ?? ''));
+$page = max(1, (int)($_GET['page'] ?? 1));
+$industry = (string)($_GET['industry'] ?? '');
 
-$industry = $_GET['industry'] ?? '';
-$more = [];
-foreach (all_jobs() as $j) {
-    if (has_applied($u, $j['id'])) continue;
-    if ($industry !== '' && $j['industry'] !== $industry) continue;
-    $more[] = $j;
+function hay_ok($j, $q) { return $q === '' || mb_stripos($j['title'] . ' ' . $j['company'] . ' ' . $j['location'] . ' ' . $j['industry'] . ' ' . $j['desc'], $q) !== false; }
+
+/* every list is built the same way: [job, extra] rows, no job or invitation twice */
+function list_rows($d, $u, $tab, $q, $industry) {
+    $rows = []; $seen = [];
+    $uid = $u['id'];
+    if ($tab === 'invites') {
+        foreach ($d['invitations'] ?? [] as $v) {
+            if ((string)$v['seeker_id'] !== (string)$uid || $v['status'] !== 'pending' || isset($seen[$v['job_id']])) continue;
+            $j = job_by_id($v['job_id'], $d);
+            if (!$j || $j['deleted'] || $j['closed'] || !hay_ok($j, $q)) continue;
+            $seen[$v['job_id']] = 1; $rows[] = [$j, $v];
+        }
+        usort($rows, fn($a, $b) => $b[1]['created_at'] <=> $a[1]['created_at']);
+    } elseif ($tab === 'applied') {
+        foreach ($d['applications'] ?? [] as $a) {
+            if ((string)$a['seeker_id'] !== (string)$uid || empty($a['applied']) || isset($seen[$a['job_id']])) continue;
+            $j = job_by_id($a['job_id'], $d);
+            if (!$j || $j['deleted'] || !hay_ok($j, $q)) continue;
+            $seen[$a['job_id']] = 1; $rows[] = [$j, $a];
+        }
+        usort($rows, fn($a, $b) => ($b[1]['applied_at'] ?? $b[1]['created_at']) <=> ($a[1]['applied_at'] ?? $a[1]['created_at']));
+    } else {
+        foreach (all_jobs($d) as $j) {
+            if (has_applied($d, $uid, $j['id']) || ($u['swipes'][$j['id']] ?? '') === 'left' || isset($seen[$j['id']])) continue;
+            if (($industry !== '' && $j['industry'] !== $industry) || !hay_ok($j, $q)) continue;
+            $seen[$j['id']] = 1; $rows[] = [$j, null];
+        }
+        usort($rows, fn($a, $b) => match_score($b[0], $u['profile']) <=> match_score($a[0], $u['profile']));
+    }
+    return $rows;
 }
-usort($more, fn($a, $b) => match_score($b, $p) <=> match_score($a, $p));
-
 function job_row($j, $extraTop = '', $body = '', $buttons = '') {
     echo '<div class="row">';
-    echo '<div class="row-ic" style="background:' . e($j['color']) . '">' . $j['icon'] . '</div>';
+    echo '<div class="row-ic" style="background:' . e($j['color']) . '">' . ($j['logo'] ? '<img src="' . e($j['logo']) . '" alt="" class="row-logo">' : $j['icon']) . '</div>';
     echo '<div class="row-main">' . $extraTop;
     echo '<h3>' . e($j['title']) . '</h3>';
     echo '<div class="jco">' . e($j['company']) . ', ' . e($j['location']) . '</div>';
@@ -62,70 +79,89 @@ function job_row($j, $extraTop = '', $body = '', $buttons = '') {
     if ($buttons) echo '<div class="row-btns">' . $buttons . '</div>';
     echo '</div>';
 }
-function post_btn($label, $action, $jobId, $tab, $cls = '', $confirm = '') {
-    global $industry;
+function post_btn($label, $action, $jobId, $tab, $cls = '', $confirm = '', $inv = '') {
+    global $industry, $q;
     return '<form method="post"' . ($confirm ? ' onsubmit="return confirm(\'' . e($confirm) . '\')"' : '') . '>' . csrf_field()
-         . '<input type="hidden" name="action" value="' . $action . '"><input type="hidden" name="job_id" value="' . e($jobId) . '">'
-         . '<input type="hidden" name="tab" value="' . e($tab) . '"><input type="hidden" name="industry" value="' . e($industry) . '"><button class="btn sm ' . $cls . '">' . $label . '</button></form>';
+         . '<input type="hidden" name="action" value="' . $action . '"><input type="hidden" name="job_id" value="' . e($jobId) . '"><input type="hidden" name="inv_id" value="' . e($inv) . '">'
+         . '<input type="hidden" name="tab" value="' . e($tab) . '"><button class="btn sm ' . $cls . '">' . $label . '</button></form>';
 }
+function render_rows($rows, $tab, $u) {
+    foreach ($rows as [$j, $x]) {
+        if ($tab === 'invites') {
+            job_row($j, '<div class="pill inv">Invited you · ' . e(date('d M', $x['created_at'])) . '</div>',
+                '<div class="tags"><span>' . e($j['type']) . '</span><span>' . e($j['workplace']) . '</span></div>',
+                post_btn('Accept', 'accept', $j['id'], 'invites', '', '', $x['id']) . post_btn('Decline', 'decline', $j['id'], 'invites', 'ghost', '', $x['id']));
+        } elseif ($tab === 'applied') {
+            job_row($j, '<div class="pill ok">Applied · ' . e(date('d M Y', $x['applied_at'] ?? $x['created_at'])) . '</div>', '',
+                post_btn('Withdraw', 'withdraw', $j['id'], 'applied', 'ghost danger', 'Withdraw your application for ' . $j['title'] . '?'));
+        } else {
+            job_row($j, '<div class="pill mt">' . match_score($j, $u['profile']) . '% match</div>', '<p class="note">' . e($j['desc']) . '</p>', post_btn('Apply', 'apply', $j['id'], 'more'));
+        }
+    }
+}
+function empty_html($tab, $searching) {
+    if ($searching) return '<div class="empty"><div class="empty-ic">🔎</div><h3>No data found</h3><p>Try another word.</p></div>';
+    $m = ['invites' => ['📭', 'No data found', 'When a company invites you to apply, it will show up here.', 'Keep swiping', 'home.php'],
+          'applied' => ['🗂️', 'No data found', 'Jobs you apply to will appear here.', 'Find jobs', 'home.php'],
+          'more'    => ['🔍', 'No data found', 'You have applied to or skipped every job right now.', 'Open Home', 'home.php']][$tab];
+    return '<div class="empty"><div class="empty-ic">' . $m[0] . '</div><h3>' . $m[1] . '</h3><p>' . $m[2] . '</p><a class="btn" href="' . $m[4] . '">' . $m[3] . '</a></div>';
+}
+
+$rows = list_rows($d, $u, $tab, $q, $industry);
+$slice = array_slice($rows, ($page - 1) * PAGE_SIZE, PAGE_SIZE);        // 10 at a time
+$more = count($rows) > $page * PAGE_SIZE;
+
+if (isset($_GET['partial'])) {                                           // used by the search box and "Load more"
+    header('Content-Type: application/json');
+    ob_start(); render_rows($slice, $tab, $u); $html = ob_get_clean();
+    echo json_encode(['html' => $html, 'more' => $more, 'empty' => !$rows ? empty_html($tab, $q !== '') : '', 'count' => count($rows)]);
+    exit;
+}
+$nInv = count(list_rows($d, $u, 'invites', '', ''));
+$nApp = count(list_rows($d, $u, 'applied', '', ''));
 
 app_head('Apply');
 ?>
 <h1 class="page-title">Apply</h1>
 
 <div class="tabs">
-  <a href="apply.php?tab=invites" class="<?= $tab === 'invites' ? 'on' : '' ?>">Invitations<?php if ($invites): ?><b><?= count($invites) ?></b><?php endif; ?></a>
-  <a href="apply.php?tab=applied" class="<?= $tab === 'applied' ? 'on' : '' ?>">Applied<?php if ($applied): ?><b><?= count($applied) ?></b><?php endif; ?></a>
-  <a href="apply.php?tab=more"    class="<?= $tab === 'more'    ? 'on' : '' ?>">More jobs</a>
+  <a href="apply.php?tab=invites" class="<?= $tab === 'invites' ? 'on' : '' ?>">Invited<?php if ($nInv): ?><b><?= $nInv ?></b><?php endif; ?></a>
+  <a href="apply.php?tab=applied" class="<?= $tab === 'applied' ? 'on' : '' ?>">Applied<?php if ($nApp): ?><b><?= $nApp ?></b><?php endif; ?></a>
+  <a href="apply.php?tab=more"    class="<?= $tab === 'more'    ? 'on' : '' ?>">More jobs for you</a>
 </div>
 
 <?php if ($msg): ?><div class="success"><?= e($msg) ?></div><?php endif; ?>
 
-<?php if ($tab === 'invites'): ?>
-  <?php if (!$invites): ?>
-    <div class="empty"><div class="empty-ic">📭</div><h3>No invitations right now</h3>
-      <p>When a company invites you to apply, it will show up here.</p>
-      <a class="btn" href="home.php">Keep swiping</a></div>
-  <?php endif; ?>
-  <?php foreach ($invites as $iv): $j = job_by_id($iv['job_id']); if (!$j) continue;
-    job_row($j,
-      '<div class="pill inv">Invited you · ' . e(date('d M', $iv['at'])) . '</div>',
-      '<p class="note">' . e($j['company']) . ' liked your profile and invited you to apply for this role.</p>',
-      post_btn('Accept and apply', 'accept', $j['id'], 'invites') . post_btn('Decline', 'decline', $j['id'], 'invites', 'ghost'));
-  endforeach; ?>
-
-<?php elseif ($tab === 'applied'): ?>
-  <?php if (!$applied): ?>
-    <div class="empty"><div class="empty-ic">🗂️</div><h3>You haven't applied yet</h3>
-      <p>Swipe right on a job, or accept an invitation, and it will appear here.</p>
-      <a class="btn" href="home.php">Find jobs</a></div>
-  <?php endif; ?>
-  <?php foreach ($applied as $a): $j = job_by_id($a['job_id']); if (!$j) continue;
-    $src = ['swipe' => 'Swiped right', 'invitation' => 'From invitation', 'more' => 'From more jobs'][$a['source']] ?? 'Applied';
-    job_row($j,
-      '<div class="pill ok">Applied · ' . e(date('d M Y', $a['at'])) . '</div>',
-      '<div class="muted sm">' . e($src) . '</div>',
-      post_btn('Withdraw', 'withdraw', $j['id'], 'applied', 'ghost danger', 'Withdraw your application for ' . $j['title'] . '?'));
-  endforeach; ?>
-
-<?php else: ?>
+<div class="applysearch">
+  <span class="sic">🔍</span><input type="search" id="aq" placeholder="Search jobs by keyword" value="<?= e($q) ?>" autocomplete="off">
+</div>
+<?php if ($tab === 'more'): ?>
   <form method="get" class="filter">
     <input type="hidden" name="tab" value="more">
-    <select name="industry" onchange="this.form.submit()">
+    <select name="industry" id="aind" onchange="this.form.submit()">
       <option value="">All industries</option>
       <?php foreach (INDUSTRIES() as $ind) echo '<option' . ($industry === $ind ? ' selected' : '') . '>' . e($ind) . '</option>'; ?>
     </select>
   </form>
-  <?php if (!$more): ?>
-    <div class="empty"><div class="empty-ic">🔍</div><h3>No more jobs here</h3><p>You've applied to every job in this list. Try another industry.</p></div>
-  <?php endif; ?>
-  <?php foreach ($more as $j):
-    $skipped = ($u['swipes'][$j['id']] ?? '') === 'left';
-    job_row($j,
-      '<div class="pill ' . ($skipped ? 'skip' : 'mt') . '">' . ($skipped ? 'Skipped earlier' : match_score($j, $p) . '% match') . '</div>',
-      '<p class="note">' . e($j['desc']) . '</p>',
-      post_btn('Apply', 'apply', $j['id'], 'more'));
-  endforeach; ?>
 <?php endif; ?>
 
-<?php app_foot('apply', count($invites));
+<div id="list"><?php if (!$rows) echo empty_html($tab, $q !== ''); else render_rows($slice, $tab, $u); ?></div>
+<div class="center"><button type="button" class="btn ghost" id="moreBtn" style="<?= $more ? '' : 'display:none' ?>">Load more</button></div>
+
+<script>
+(function () {
+  var tab = <?= json_encode($tab) ?>, ind = <?= json_encode($industry) ?>, page = <?= (int)$page ?>, timer = null;
+  var list = document.getElementById('list'), btn = document.getElementById('moreBtn'), box = document.getElementById('aq');
+  function load(reset) {
+    if (reset) page = 1; else page++;
+    var url = 'apply.php?partial=1&tab=' + encodeURIComponent(tab) + '&industry=' + encodeURIComponent(ind) + '&q=' + encodeURIComponent(box.value.trim()) + '&page=' + (reset ? 1 : page);
+    fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (r) {
+      if (reset) list.innerHTML = r.empty || r.html; else list.insertAdjacentHTML('beforeend', r.html);
+      btn.style.display = r.more ? '' : 'none';
+    }).catch(function () { list.insertAdjacentHTML('beforeend', '<div class="error">Something went wrong please try again later.</div>'); });
+  }
+  box.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(function () { load(true); }, 400); });   // waits until typing stops
+  btn.addEventListener('click', function () { load(false); });
+})();
+</script>
+<?php app_foot('apply', $nInv);

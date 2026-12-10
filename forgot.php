@@ -2,7 +2,9 @@
 require __DIR__ . '/config.php';
 $msg = ''; $errors = []; $email = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok()) {
+    $msg = 'Your session expired. Please try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = strtolower(trim($_POST['email'] ?? ''));
     if ($m = v_email($email)) {
         $errors['email'] = $m;
@@ -26,6 +28,7 @@ header_html('Forgot Password');
 if ($msg) echo '<div class="success">' . $msg . '</div>';
 ?>
 <form method="post" novalidate>
+  <?= csrf_field() ?>
   <input type="email" name="email" placeholder="Your registered email" value="<?= e($email) ?>"<?= cls($errors,'email') ?> required>
   <?= err($errors,'email') ?>
   <button type="submit">Send Reset Link</button>

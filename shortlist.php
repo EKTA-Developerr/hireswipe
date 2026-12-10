@@ -24,7 +24,7 @@ $dec = $u['cand_swipes'] ?? [];
 $sel = $rej = [];
 foreach ($dec as $sid => $s) {
     $x = find_user($d, 'id', $sid);
-    if (!$x || !profile_done($x)) continue;
+    if (!$x || !has_work($x)) continue;
     if (($s['d'] ?? '') === 'right') $sel[] = [$x, (int)$s['at']]; else $rej[] = [$x, (int)$s['at']];
 }
 usort($sel, fn($a, $b) => $b[1] <=> $a[1]);
@@ -40,13 +40,13 @@ function cand_row($x, $at, $tab, $buttons) {
     echo '<div class="row">';
     echo $src ? '<img class="row-pic" src="' . e($src) . '" alt="">' : '<div class="row-pic ph">' . e(initials_of($x['name'])) . '</div>';
     echo '<div class="row-main"><h3>' . e($x['name']) . ($p['age'] ? ', ' . (int)$p['age'] : '') . '</h3>';
-    echo '<div class="jco">📍 ' . e($p['location']) . ' · ' . e($p['experience']) . '</div>';
-    echo '<div class="jsal">₹' . number_format((int)$p['salary']) . ' / month expected</div>';
+    echo '<div class="jco">📍 ' . e($p['location']) . ' · ' . e(exp_text($p['experience'])) . '</div>';
+    echo '<div class="jsal">' . e(money($p['salary'])) . ' / month expected</div>';
     echo '<div class="tags">';
     foreach ($p['industries'] as $i) echo '<span>🏢 ' . e($i) . '</span>';
     echo '</div>';
     if ($tab === 'selected') {
-        echo '<div class="contact">📞 <a href="tel:' . e($x['phone']) . '">' . e($x['phone']) . '</a> &nbsp;·&nbsp; ✉️ <a href="mailto:' . e($x['email']) . '">' . e($x['email']) . '</a></div>';
+        echo '<div class="contact">📞 <a href="tel:' . e($x['phone'] ?? '') . '">' . e($x['phone'] ?? '') . '</a> &nbsp;·&nbsp; ✉️ <a href="mailto:' . e($x['email']) . '">' . e($x['email']) . '</a></div>';
         echo '<div class="muted sm" style="margin-top:4px">Selected ' . e(lcfirst(time_ago($at))) . '</div>';
     } else {
         echo '<div class="muted sm">Rejected ' . e(lcfirst(time_ago($at))) . '</div>';

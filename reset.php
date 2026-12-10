@@ -8,7 +8,9 @@ foreach ($d['resets'] as $mail => $r) {
 }
 $errors = [];
 
-if ($row && $_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($row && $_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok()) {
+    $errors['password'] = 'Your session expired. Please try again.';
+} elseif ($row && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $pass = $_POST['password'] ?? '';
     if ($m = v_pass($pass)) {
         $errors['password'] = $m;
@@ -29,6 +31,7 @@ if (!$row) {
 } else {
 ?>
 <form method="post" novalidate>
+  <?= csrf_field() ?>
   <input type="password" name="password" placeholder="New password"<?= cls($errors,'password') ?> required>
   <?= err($errors,'password') ?>
   <button type="submit">Update Password</button>

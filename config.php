@@ -1,7 +1,39 @@
 <?php
 /* Change this to your own time zone (used for interview times) */
 date_default_timezone_set('Asia/Kolkata');
+
+/* Never show raw PHP / database errors to users (NFR "Reliability") */
+ini_set('display_errors', '0');
+error_reporting(E_ALL);
+function ekta_friendly_error() {
+    if (!headers_sent()) http_response_code(500);
+    $ajax = (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'json') !== false) || (isset($_SERVER['HTTP_X_REQUESTED_WITH']));
+    if ($ajax) { echo json_encode(['ok' => false, 'msg' => 'Something went wrong please try again later.']); return; }
+    echo '<!DOCTYPE html><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Error</title>'
+       . '<body style="font-family:Segoe UI,Arial,sans-serif;background:#f3f1fb;margin:0;padding:24px"><div style="max-width:480px;margin:10vh auto;background:#fff;border-radius:22px;padding:28px;text-align:center;box-shadow:0 10px 30px rgba(60,40,120,.12)">'
+       . '<div style="font-size:42px">😕</div><h2 style="margin:8px 0;color:#5b21b6">Something went wrong please try again later.</h2>'
+       . '<p><a href="javascript:history.back()" style="color:#6a11cb">Go back</a></p></div></body>';
+}
+set_exception_handler(function ($e) { error_log('[Ekta] ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine()); ekta_friendly_error(); });
+
+/* Signed-in users stay signed in until they sign out (A3): 30-day cookie */
+ini_set('session.gc_maxlifetime', (string)(86400 * 30));
+session_set_cookie_params(['lifetime' => 86400 * 30, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
 session_start();
+
+/* Phase 1 working settings (the client confirms the real values later; see README "Assumptions") */
+const CURRENCY = '₹';
+const TRIAL_DAYS = 14;
+const PAGE_SIZE = 10;
+function PLANS() {          // prices are placeholders until the client confirms them
+    return ['monthly'   => ['Monthly',   30,  499,  'Billed every month'],
+            'quarterly' => ['Quarterly', 90,  1299, 'Save 13% every 3 months'],
+            'yearly'    => ['Yearly',    365, 4499, 'Best value for the year']];
+}
+/* optional local overrides that are NOT committed to Git (Google keys etc.) */
+if (is_file(__DIR__ . '/config.local.php')) require __DIR__ . '/config.local.php';
+if (!defined('GOOGLE_CLIENT_ID'))     define('GOOGLE_CLIENT_ID', '');
+if (!defined('GOOGLE_CLIENT_SECRET')) define('GOOGLE_CLIENT_SECRET', '');
 
 /* =====================================================================
    STORAGE  (MySQL database through PDO, settings in db_config.php)
@@ -33,9 +65,14 @@ function db() {
         $name = '`' . str_replace('`', '', $c['name']) . '`';
         try { $pdo->exec("CREATE DATABASE IF NOT EXISTS $name CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); } catch (Throwable $x) {}   // hosting: DB already exists
         $pdo->exec("USE $name");
-        if (!$pdo->query("SHOW TABLES LIKE 'interviews'")->fetchColumn()) {
+        if (!$pdo->query("SHOW TABLES LIKE 'subscriptions'")->fetchColumn()) {     // first run, or an older version of the database
+            $fresh = !$pdo->query("SHOW TABLES LIKE 'interviews'")->fetchColumn();
             foreach (db_schema() as $sql) $pdo->exec($sql);
-            db_import_old_file();
+            if ($fresh) db_import_old_file();
+        }
+        if (!(int)$pdo->query('SELECT COUNT(*) FROM industries')->fetchColumn()) {
+            $ins = $pdo->prepare('INSERT IGNORE INTO industries (name, description) VALUES (?, ?)');
+            foreach (INDUSTRY_LIST() as $n) $ins->execute([$n, $n . ' industry']);
         }
     } catch (Throwable $e) { db_fail($e); }
     return $pdo;
@@ -64,6 +101,25 @@ function db_schema() {
             employer_id BIGINT NOT NULL DEFAULT 0, seeker_id BIGINT NOT NULL DEFAULT 0, title VARCHAR(160) NOT NULL DEFAULT '',
             start_time INT NOT NULL DEFAULT 0, status VARCHAR(20) NOT NULL DEFAULT 'scheduled', data LONGTEXT NOT NULL,
             UNIQUE KEY uq_id (id), KEY ix_meeting (meeting_id), KEY ix_employer (employer_id), KEY ix_seeker (seeker_id)) $t",
+        "CREATE TABLE IF NOT EXISTS applications (
+            seq INT AUTO_INCREMENT PRIMARY KEY, id VARCHAR(40) NOT NULL, job_id VARCHAR(40) NOT NULL DEFAULT '', employer_id BIGINT NOT NULL DEFAULT 0,
+            seeker_id BIGINT NOT NULL DEFAULT 0, applied TINYINT(1) NOT NULL DEFAULT 0, seeker_interested TINYINT(1) NOT NULL DEFAULT 0,
+            employer_interested TINYINT(1) NOT NULL DEFAULT 0, video_link VARCHAR(255) NULL, created_at INT NOT NULL DEFAULT 0, updated_at INT NOT NULL DEFAULT 0, data LONGTEXT NOT NULL,
+            UNIQUE KEY uq_id (id), UNIQUE KEY uq_pair (job_id, seeker_id), KEY ix_employer (employer_id), KEY ix_seeker (seeker_id)) $t",
+        "CREATE TABLE IF NOT EXISTS invitations (
+            seq INT AUTO_INCREMENT PRIMARY KEY, id VARCHAR(40) NOT NULL, employer_id BIGINT NOT NULL DEFAULT 0, seeker_id BIGINT NOT NULL DEFAULT 0,
+            job_id VARCHAR(40) NOT NULL DEFAULT '', status VARCHAR(12) NOT NULL DEFAULT 'pending', created_at INT NOT NULL DEFAULT 0, updated_at INT NOT NULL DEFAULT 0, data LONGTEXT NOT NULL,
+            UNIQUE KEY uq_id (id), UNIQUE KEY uq_pair (job_id, seeker_id), KEY ix_employer (employer_id), KEY ix_seeker (seeker_id)) $t",
+        "CREATE TABLE IF NOT EXISTS notifications (
+            seq INT AUTO_INCREMENT PRIMARY KEY, id VARCHAR(40) NOT NULL, user_id BIGINT NOT NULL DEFAULT 0, role VARCHAR(10) NOT NULL DEFAULT '',
+            type VARCHAR(30) NOT NULL DEFAULT '', title VARCHAR(190) NOT NULL DEFAULT '', is_read TINYINT(1) NOT NULL DEFAULT 0, created_at INT NOT NULL DEFAULT 0, data LONGTEXT NOT NULL,
+            UNIQUE KEY uq_id (id), KEY ix_user (user_id, role)) $t",
+        "CREATE TABLE IF NOT EXISTS subscriptions (
+            seq INT AUTO_INCREMENT PRIMARY KEY, id VARCHAR(40) NOT NULL, user_id BIGINT NOT NULL DEFAULT 0, plan VARCHAR(12) NOT NULL DEFAULT 'trial',
+            start_at INT NOT NULL DEFAULT 0, end_at INT NOT NULL DEFAULT 0, data LONGTEXT NOT NULL,
+            UNIQUE KEY uq_id (id), KEY ix_user (user_id)) $t",
+        "CREATE TABLE IF NOT EXISTS industries (
+            id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(120) NOT NULL, description VARCHAR(255) NOT NULL DEFAULT '', UNIQUE KEY uq_name (name)) $t",
     ];
 }
 
@@ -84,6 +140,18 @@ function db_spec() {
         'interviews' => ['key' => 'id', 'list' => true, 'map' => fn($i) => [
             'id' => (string)$i['id'], 'meeting_id' => $s($i['meeting_id'] ?? '', 20), 'employer_id' => (int)($i['employer_id'] ?? 0), 'seeker_id' => (int)($i['seeker_id'] ?? 0),
             'title' => $s($i['title'] ?? '', 160), 'start_time' => (int)($i['start'] ?? 0), 'status' => $s($i['status'] ?? 'scheduled', 20)]],
+        'applications' => ['key' => 'id', 'list' => true, 'map' => fn($a) => [
+            'id' => (string)$a['id'], 'job_id' => $s($a['job_id'] ?? '', 40), 'employer_id' => (int)($a['employer_id'] ?? 0), 'seeker_id' => (int)($a['seeker_id'] ?? 0),
+            'applied' => empty($a['applied']) ? 0 : 1, 'seeker_interested' => empty($a['seeker_interested']) ? 0 : 1, 'employer_interested' => empty($a['employer_interested']) ? 0 : 1,
+            'video_link' => $s($a['video_link'] ?? '', 255) ?: null, 'created_at' => (int)($a['created_at'] ?? 0), 'updated_at' => (int)($a['updated_at'] ?? 0)]],
+        'invitations' => ['key' => 'id', 'list' => true, 'map' => fn($v) => [
+            'id' => (string)$v['id'], 'employer_id' => (int)($v['employer_id'] ?? 0), 'seeker_id' => (int)($v['seeker_id'] ?? 0), 'job_id' => $s($v['job_id'] ?? '', 40),
+            'status' => $s($v['status'] ?? 'pending', 12), 'created_at' => (int)($v['created_at'] ?? 0), 'updated_at' => (int)($v['updated_at'] ?? 0)]],
+        'notifications' => ['key' => 'id', 'list' => true, 'map' => fn($n) => [
+            'id' => (string)$n['id'], 'user_id' => (int)($n['user_id'] ?? 0), 'role' => $s($n['role'] ?? '', 10), 'type' => $s($n['type'] ?? '', 30),
+            'title' => $s($n['title'] ?? '', 190), 'is_read' => empty($n['read']) ? 0 : 1, 'created_at' => (int)($n['at'] ?? 0)]],
+        'subscriptions' => ['key' => 'id', 'list' => true, 'map' => fn($x) => [
+            'id' => (string)$x['id'], 'user_id' => (int)($x['user_id'] ?? 0), 'plan' => $s($x['plan'] ?? 'trial', 12), 'start_at' => (int)($x['start'] ?? 0), 'end_at' => (int)($x['end'] ?? 0)]],
     ];
 }
 
@@ -161,7 +229,7 @@ function db_import_old_file() {
     $old = json_decode(substr($raw, strpos($raw, "\n") + 1), true);
     if (!is_array($old) || empty($old['users'])) return;
     $GLOBALS['EKTA_SNAP'] = null; unset($GLOBALS['EKTA_SNAP']);
-    db_save($old + ['users' => [], 'otps' => [], 'resets' => [], 'jobs' => [], 'interviews' => []]);
+    db_save($old + ['users' => [], 'otps' => [], 'resets' => [], 'jobs' => [], 'interviews' => [], 'applications' => [], 'invitations' => [], 'notifications' => [], 'subscriptions' => []]);
     @rename($f, $f . '.imported');
 }
 function find_user($d, $field, $value) {
@@ -190,24 +258,24 @@ function footer_html() { echo '</div><script src="validation.js"></script></body
 function err($errors, $f) { return isset($errors[$f]) ? '<div class="field-error">' . e($errors[$f]) . '</div>' : ''; }
 function cls($errors, $f) { return isset($errors[$f]) ? ' class="invalid"' : ''; }
 function v_name($s) {
-    if ($s === '') return 'Full name is required.';
-    if (preg_match_all('/./us', $s) < 2) return 'Name must be at least 2 characters.';
-    if (!preg_match("/^[\p{L}][\p{L} .'-]*$/u", $s)) return 'Name can contain only letters and spaces.';
+    if ($s === '') return 'Enter a valid name.';
+    if (preg_match_all('/./us', $s) < 2) return 'Enter a valid name.';
+    if (!preg_match("/^[\p{L}][\p{L} .'-]*$/u", $s)) return 'Enter a valid name.';
     return '';
 }
 function v_phone($digits) {
-    if ($digits === '') return 'Phone number is required.';
-    if (!preg_match('/^\d{10,15}$/', $digits)) return 'Phone must be 10 to 15 digits.';
+    if ($digits === '') return 'Enter a valid phone number.';
+    if (!preg_match('/^\d{10,15}$/', $digits)) return 'Enter a valid phone number.';
     return '';
 }
 function v_email($s) {
-    if ($s === '') return 'Email is required.';
-    if (!filter_var($s, FILTER_VALIDATE_EMAIL)) return 'Enter a valid email address.';
+    if ($s === '') return 'Enter a valid email.';
+    if (!filter_var($s, FILTER_VALIDATE_EMAIL)) return 'Enter a valid email.';
     return '';
 }
 function v_pass($s) {
-    if ($s === '') return 'Password is required.';
-    if (strlen($s) < 6) return 'Password must be at least 6 characters.';
+    if ($s === '') return 'Enter a valid password.';
+    if (strlen($s) < 6) return 'Enter a valid password.';
     return '';
 }
 
@@ -229,434 +297,8 @@ function csrf_ok() {
 }
 function csrf_field() { return '<input type="hidden" name="csrf" value="' . e(csrf()) . '">'; }
 
-/* =====================================================================
-   OPTION LISTS (setup form)
-   ===================================================================== */
-function QUALIFICATIONS() { return ['10th Pass', '12th Pass', 'ITI / Diploma', "Bachelor's Degree", "Master's Degree", 'PhD', 'Other']; }
-function EXPERIENCES()    { return ['Fresher (no experience)', 'Less than 1 year', '1 - 3 years', '3 - 5 years', '5 - 10 years', '10+ years']; }
-function EMP_TYPES()      { return ['Full-time', 'Part-time', 'Contract', 'Freelance', 'Internship', 'Remote']; }
-function INDUSTRIES()     { return ['IT & Software', 'Healthcare', 'Education', 'Finance & Banking', 'Retail & Sales', 'Manufacturing',
-                                    'Hospitality', 'Construction', 'Marketing & Media', 'Logistics', 'Customer Support']; }
-function NATIONALITIES()  { return ['Indian', 'Nepali', 'Bangladeshi', 'Sri Lankan', 'Pakistani', 'American', 'British', 'Canadian',
-                                    'Australian', 'Emirati', 'Singaporean', 'German', 'French', 'Other']; }
 
-/* =====================================================================
-   UPLOADS (profile picture + CV)
-   ===================================================================== */
-function upload_dir() {
-    $main = __DIR__ . '/uploads';
-    if (!is_dir($main)) @mkdir($main, 0755);
-    if (is_dir($main) && is_writable($main)) {
-        if (!file_exists($main . '/.htaccess')) @file_put_contents($main . '/.htaccess', "Require all denied\n");
-        return $main;
-    }
-    $tmp = sys_get_temp_dir() . '/ekta_uploads';   // fallback if folder is not writable
-    if (!is_dir($tmp)) @mkdir($tmp, 0755);
-    return $tmp;
-}
-/* returns [saved_name|null, error|null, original_name|null] */
-function save_upload($f, $exts, $label) {
-    if (!is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) return [null, null, null];
-    if (in_array($f['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || $f['size'] > 2 * 1024 * 1024)
-        return [null, "$label is too big (max 2 MB).", null];
-    if ($f['error'] !== UPLOAD_ERR_OK) return [null, "$label upload failed. Please try again.", null];
-    $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
-    if (!in_array($ext, $exts, true)) return [null, "$label must be " . strtoupper(implode(' / ', $exts)) . '.', null];
-    $head = (string) file_get_contents($f['tmp_name'], false, null, 0, 8);
-    $ok = false;
-    if ($ext === 'jpg' || $ext === 'jpeg') $ok = substr($head, 0, 3) === "\xFF\xD8\xFF";
-    elseif ($ext === 'png')  $ok = substr($head, 0, 8) === "\x89PNG\r\n\x1a\n";
-    elseif ($ext === 'webp') $ok = substr($head, 0, 4) === 'RIFF';
-    elseif ($ext === 'pdf')  $ok = substr($head, 0, 4) === '%PDF';
-    elseif ($ext === 'docx') $ok = substr($head, 0, 2) === 'PK';
-    elseif ($ext === 'doc')  $ok = substr($head, 0, 4) === "\xD0\xCF\x11\xE0";
-    if (!$ok) return [null, "$label file looks damaged or is the wrong type.", null];
-    $name = bin2hex(random_bytes(10)) . '.' . $ext;
-    if (!@move_uploaded_file($f['tmp_name'], upload_dir() . '/' . $name))
-        return [null, "Could not save $label. The folder is not writable.", null];
-    $orig = preg_replace('/[^A-Za-z0-9._ -]/', '', basename($f['name']));
-    return [$name, null, $orig];
-}
-
-/* =====================================================================
-   JOBS
-   ===================================================================== */
-function all_jobs() {
-    static $jobs = null;
-    if ($jobs === null) {
-        $jobs = [];
-        $posted = array_reverse(db_load()['jobs'] ?? []);                 // newest employer jobs first
-        foreach ($posted as $pj) if (($pj['status'] ?? 'open') === 'open') $jobs[] = job_from_post($pj);
-        $jobs = array_merge($jobs, require __DIR__ . '/jobs_data.php');
-    }
-    return $jobs;
-}
-/* a job posted by an employer, in the same shape as the sample jobs */
-function job_from_post($pj) {
-    $k = max(0, (int)array_search($pj['industry'], INDUSTRIES(), true));
-    $icons  = ['💻', '🩺', '📚', '🏦', '🛍️', '⚙️', '🏨', '🏗️', '📣', '🚚', '🎧'];
-    $colors = ['#6a11cb', '#e11d48', '#8b5cf6', '#0ea5a4', '#ea580c', '#475569', '#16a34a', '#b45309', '#db2777', '#2563eb', '#0891b2'];
-    return ['id' => $pj['id'], 'title' => $pj['title'], 'company' => $pj['company'], 'location' => $pj['location'],
-            'type' => $pj['emp_type'], 'industry' => $pj['industry'], 'min' => (int)$pj['min'], 'max' => (int)$pj['max'],
-            'exp' => $pj['exp'], 'icon' => $icons[$k % 11], 'color' => $colors[$k % 11], 'desc' => $pj['desc'],
-            'req' => $pj['req'] ?: ['See the job description'], 'employer_id' => $pj['employer_id'],
-            'workplace' => $pj['workplace'], 'lat' => $pj['lat'] ?? null, 'lng' => $pj['lng'] ?? null, 'posted' => $pj['created_at'] ?? 0];
-}
-function WORKPLACES() { return ['On-site', 'Hybrid', 'Remote']; }
-function JOB_EMP_TYPES() { return ['Full-time', 'Part-time', 'Contract', 'Freelance', 'Internship']; }
-function job_by_id($id) {
-    foreach (all_jobs() as $j) if ($j['id'] === (string)$id) return $j;
-    return null;
-}
-function salary_text($j) { return '₹' . number_format($j['min']) . ' - ₹' . number_format($j['max']) . ' / month'; }
-
-function match_score($job, $p) {
-    $s = 40;
-    if (in_array($job['industry'], $p['industries'] ?? [], true)) $s += 30;
-    if (in_array($job['type'], $p['emp_types'] ?? [], true))      $s += 15;
-    if (!empty($p['salary']) && $job['max'] >= $p['salary'])      $s += 15;
-    return min(99, $s);
-}
-function has_applied($u, $jobId) {
-    foreach ($u['applied'] ?? [] as $a) if ($a['job_id'] === $jobId) return true;
-    return false;
-}
-function apply_to(&$u, $jobId, $source) {
-    if (!has_applied($u, $jobId)) $u['applied'][] = ['job_id' => $jobId, 'source' => $source, 'at' => time()];
-    $u['swipes'][$jobId] = 'right';
-    $u['invites'] = array_values(array_filter($u['invites'] ?? [], fn($iv) => $iv['job_id'] !== $jobId));
-}
-/* a few starter invitations after the profile is completed (sample data) */
-function seed_invites(&$u) {
-    if (!empty($u['invites_seeded'])) return;
-    $p = $u['profile'] ?? [];
-    $mine = $other = [];
-    foreach (all_jobs() as $j) {
-        if (has_applied($u, $j['id'])) continue;
-        if (in_array($j['industry'], $p['industries'] ?? [], true)) $mine[] = $j; else $other[] = $j;
-    }
-    $pick = array_slice(array_merge($mine, $other), 0, 3);
-    foreach ($pick as $k => $j) $u['invites'][] = ['job_id' => $j['id'], 'at' => time() - $k * 5400];
-    $u['invites_seeded'] = true;
-}
-function profile_done($u) { return !empty($u['profile_done']); }
-
-/* =====================================================================
-   APP LAYOUT (after login)
-   ===================================================================== */
-function app_head($title) {
-    echo '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#5b21b6"><meta name="mobile-web-app-capable" content="yes">'
-       . '<title>' . e($title) . '</title><link rel="stylesheet" href="style.css"></head><body class="app"><div class="app-wrap">';
-}
-function app_foot($active = '', $badge = 0, $role = 'work') {
-    echo '</div>';
-    if ($active !== '') {
-        $items = $role === 'hire'
-            ? ['hire' => ['hire.php', '🏠', 'Home'], 'postjob' => ['postjob.php', '➕', 'Post Job'],
-               'interview' => ['interview.php', '🎥', 'Interview'], 'account' => ['account.php', '👤', 'Profile']]
-            : ['home' => ['home.php', '🏠', 'Home'], 'apply' => ['apply.php', '📋', 'Apply'],
-               'interview' => ['interview.php', '🎥', 'Interview'], 'profile' => ['profile.php', '👤', 'Profile']];
-        $me = current_user();
-        echo '<nav class="tabbar"><div class="sb-brand"><span class="sb-logo">🤝</span><b>Ekta</b></div>';
-        foreach ($items as $k => $it) {
-            echo '<a href="' . $it[0] . '" class="' . ($active === $k ? 'on' : '') . '"><span class="ic">' . $it[1] . '</span>' . $it[2];
-            if ($k === 'apply' && $badge > 0) echo '<b class="dot">' . (int)$badge . '</b>';
-            echo '</a>';
-        }
-        echo '<div class="sb-user">' . avatar_html($me, 'avatar sb-av') . '<div><b>' . e($me['name'] ?? '') . '</b><small>'
-           . ($role === 'hire' ? 'Employer' : 'Job seeker') . '</small></div></div>'
-           . '<a class="sb-out" href="logout.php"><span class="ic">🚪</span>Logout</a>';
-        echo '</nav>';
-    }
-    echo '<script src="ui.js"></script></body></html>';
-}
-function avatar_html($u, $cls = 'avatar') {
-    $p = $u['profile'] ?? [];
-    if (!empty($p['picture']))
-        return '<img class="' . $cls . '" src="file.php?t=pic&v=' . (int)($p['updated'] ?? 0) . '" alt="">';
-    return '<div class="' . $cls . ' ph">' . e(strtoupper(substr($u['name'], 0, 1))) . '</div>';
-}
-
-/* =====================================================================
-   ROLES  (a user picks ONE option once: 'work' = job seeker, 'hire' = employer)
-   ===================================================================== */
-function user_role($u) { return $u['role'] ?? (profile_done($u) ? 'work' : null); }
-function home_for($role) { return $role === 'hire' ? 'hire.php' : 'home.php'; }
-/* use at the top of a page: only this role may open it */
-function require_role($want) {
-    $u = current_user();
-    $r = user_role($u);
-    if ($r === null)  { header('Location: dashboard.php'); exit; }      // must choose first
-    if ($r !== $want) { header('Location: ' . home_for($r)); exit; }     // other option is locked
-    return $u;
-}
-
-/* =====================================================================
-   TIME + IMAGES
-   ===================================================================== */
-function time_ago($ts) {
-    $s = max(0, time() - (int)$ts);
-    if ($s < 60)        return 'Just now';
-    if ($s < 3600)      return floor($s / 60) . ' min ago';
-    if ($s < 86400)     return floor($s / 3600) . ' hr ago';
-    if ($s < 7 * 86400) { $n = (int)floor($s / 86400); return $n . ' day' . ($n > 1 ? 's' : '') . ' ago'; }
-    return date('d M Y', (int)$ts);
-}
-/* picture URL of any user (profile pictures are visible to logged-in users) */
-function pic_src($u) {
-    $p = $u['profile'] ?? [];
-    return empty($p['picture']) ? '' : 'file.php?t=pic&u=' . (int)$u['id'] . '&v=' . (int)($p['updated'] ?? 0);
-}
-function avatar_color($seed) {
-    $c = ['#6a11cb', '#2575fc', '#0ea5a4', '#e11d48', '#f59e0b', '#8b5cf6', '#16a34a', '#c026d3'];
-    return $c[abs(crc32((string)$seed)) % count($c)];
-}
-function initials_of($name) {
-    $w = preg_split('/\s+/', trim((string)$name));
-    $i = '';
-    foreach (array_slice($w, 0, 2) as $p) if (preg_match('/^./us', $p, $m)) $i .= $m[0];
-    return strtoupper($i !== '' ? $i : '?');
-}
-
-/* =====================================================================
-   CANDIDATES (job seekers an employer can swipe)
-   ===================================================================== */
-function candidates_for($d, $me) {
-    $out = [];
-    foreach ($d['users'] as $x) {
-        if ((string)$x['id'] === (string)$me['id']) continue;
-        if (user_role($x) !== 'work' || !profile_done($x)) continue;
-        $out[] = $x;
-    }
-    return $out;
-}
-function cand_card($x) {
-    $p = $x['profile'];
-    return ['id' => $x['id'], 'name' => $x['name'], 'age' => (int)($p['age'] ?? 0), 'photo' => pic_src($x),
-            'industries' => $p['industries'] ?? [], 'experience' => $p['experience'] ?? '', 'salary' => (int)($p['salary'] ?? 0),
-            'location' => $p['location'] ?? '', 'qualification' => $p['qualification'] ?? '', 'emp_types' => $p['emp_types'] ?? []];
-}
-
-/* =====================================================================
-   NOTIFICATIONS  (image, title, time, description)
-   ===================================================================== */
-function notifications_for($u, $d) {
-    $role = user_role($u);
-    $seen = (int)($u['notif_seen'] ?? 0);
-    $out  = [];
-
-    if ($role === 'work') {
-        $p = $u['profile'] ?? [];
-        foreach ($u['notifs'] ?? [] as $n) {                       // employer shortlisted me
-            $emp = find_user($d, 'id', $n['from']);
-            if (!$emp) continue;
-            $out[] = ['img' => ['type' => 'initial', 'text' => $emp['name']],
-                      'title' => $emp['name'] . ' shortlisted your profile',
-                      'desc'  => 'They liked your profile (' . ($p['experience'] ?? 'experience') . ' in ' . ($p['industries'][0] ?? 'your field') . '). They may contact you soon on ' . $u['phone'] . '.',
-                      'at' => (int)$n['at'], 'own' => false];
-        }
-        foreach ($u['invites'] ?? [] as $iv) {                      // company invited me
-            $j = job_by_id($iv['job_id']);
-            if (!$j) continue;
-            $out[] = ['img' => ['type' => 'emoji', 'text' => $j['icon'], 'color' => $j['color']],
-                      'title' => $j['company'] . ' invited you to apply',
-                      'desc'  => $j['title'] . ' · ' . $j['location'] . ' · ' . salary_text($j),
-                      'at' => (int)$iv['at'], 'own' => false];
-        }
-        foreach (array_slice(array_reverse($u['applied'] ?? []), 0, 4) as $a) {   // my applications
-            $j = job_by_id($a['job_id']);
-            if (!$j) continue;
-            $out[] = ['img' => ['type' => 'emoji', 'text' => $j['icon'], 'color' => $j['color']],
-                      'title' => 'Application sent',
-                      'desc'  => 'You applied for ' . $j['title'] . ' at ' . $j['company'] . '.',
-                      'at' => (int)$a['at'], 'own' => true];
-        }
-    } else {
-        $dec = $u['cand_swipes'] ?? [];
-        $new = [];
-        foreach (candidates_for($d, $u) as $x) if (!isset($dec[$x['id']])) $new[] = $x;
-        usort($new, fn($a, $b) => (int)($b['profile']['updated'] ?? 0) <=> (int)($a['profile']['updated'] ?? 0));
-        foreach (array_slice($new, 0, 6) as $x) {                   // new candidates waiting
-            $p = $x['profile'];
-            $out[] = ['img' => ['type' => 'pic', 'url' => pic_src($x), 'text' => $x['name']],
-                      'title' => 'New candidate: ' . $x['name'],
-                      'desc'  => ($p['industries'][0] ?? '') . ' · ' . ($p['experience'] ?? '') . ' · ' . ($p['location'] ?? '') . ' · expects ₹' . number_format((int)($p['salary'] ?? 0)) . '/month',
-                      'at' => (int)($p['updated'] ?? 0), 'own' => false];
-        }
-        $mine = [];
-        foreach ($dec as $sid => $s) if (($s['d'] ?? '') === 'right') $mine[$sid] = (int)$s['at'];
-        arsort($mine);
-        foreach (array_slice($mine, 0, 4, true) as $sid => $at) {   // people I shortlisted
-            $x = find_user($d, 'id', $sid);
-            if (!$x) continue;
-            $out[] = ['img' => ['type' => 'pic', 'url' => pic_src($x), 'text' => $x['name']],
-                      'title' => 'You shortlisted ' . $x['name'],
-                      'desc'  => 'Contact: ' . $x['phone'] . ' · ' . $x['email'],
-                      'at' => $at, 'own' => true];
-        }
-    }
-    $out = array_merge($out, extra_notifications($u, $d, $role));
-    usort($out, fn($a, $b) => $b['at'] <=> $a['at']);
-    $out = array_slice($out, 0, 20);
-    foreach ($out as &$n) $n['unread'] = !$n['own'] && $n['at'] > $seen;
-    unset($n);
-    return $out;
-}
-function notif_img_html($img) {
-    if ($img['type'] === 'pic' && !empty($img['url'])) return '<img class="nimg" src="' . e($img['url']) . '" alt="">';
-    if ($img['type'] === 'emoji') return '<div class="nimg em" style="background:' . e($img['color']) . '">' . e($img['text']) . '</div>';
-    return '<div class="nimg ph" style="background:' . e(avatar_color($img['text'])) . '">' . e(initials_of($img['text'])) . '</div>';
-}
-
-/* =====================================================================
-   TOP BAR (greeting + bell with notification panel) and SEARCH BOX
-   ===================================================================== */
-function app_topbar($u, $d, $sub, $title) {
-    $list   = notifications_for($u, $d);
-    $unread = count(array_filter($list, fn($n) => $n['unread']));
-    echo '<script>window.CSRF_TOKEN=' . json_encode(csrf()) . ';</script>';
-    echo '<div class="topbar"><div class="hello">' . avatar_html($u) . '<div><div class="muted">' . e($sub) . '</div><h1>' . e($title) . '</h1></div></div>';
-    echo '<div class="bellwrap"><button type="button" class="bell" id="bell" aria-label="Notifications">🔔'
-       . ($unread ? '<b class="nbadge" id="bellBadge">' . ($unread > 9 ? '9+' : $unread) . '</b>' : '') . '</button>';
-    echo '<div class="npanel" id="notifPanel"><div class="nhead"><b>Notifications</b>'
-       . ($unread ? '<span>' . $unread . ' new</span>' : '') . '</div><div class="nlist">';
-    if (!$list) echo '<div class="nempty">🔕<br>No notifications yet</div>';
-    foreach ($list as $n) {
-        echo '<div class="nitem' . ($n['unread'] ? ' unread' : '') . '">' . notif_img_html($n['img'])
-           . '<div class="nbody"><div class="ntop"><b>' . e($n['title']) . '</b><span class="ntime" title="' . e(date('d M Y, h:i A', $n['at'])) . '">'
-           . e(time_ago($n['at'])) . '</span></div><p>' . e($n['desc']) . '</p></div></div>';
-    }
-    echo '</div></div></div></div>';
-}
-function search_box($placeholder) {
-    echo '<div class="searchbox"><div class="srow"><span class="sic">🔍</span>'
-       . '<input type="search" id="q" placeholder="' . e($placeholder) . '" autocomplete="off">'
-       . '<button type="button" class="fbtn" id="fbtn" aria-label="Filters">⚙️<i id="fdot"></i></button></div>'
-       . '<div class="fpanel" id="fpanel"><label class="lbl">📍 Location</label>'
-       . '<input type="text" id="loc" placeholder="City, e.g. Surat" autocomplete="off">'
-       . '<label class="lbl">🏢 Industry</label><select id="ind"><option value="">All industries</option>';
-    foreach (INDUSTRIES() as $ind) echo '<option>' . e($ind) . '</option>';
-    echo '</select><button type="button" class="btn ghost sm" id="clearF" style="margin-top:12px">Clear filters</button></div>'
-       . '<div class="resultbar" id="resultbar"></div></div>';
-}
-
-/* =====================================================================
-   EMPLOYER DECISION on a candidate: 'right' (select) | 'left' (reject) | 'undo'
-   (used by cswipe.php and shortlist.php)
-   ===================================================================== */
-function cand_decide(&$d, $uid, $sid, $dir) {
-    $i = user_index($d, $uid);
-    $j = user_index($d, $sid);
-    if ($i === null || $j === null || $i === $j) return false;
-    if (user_role($d['users'][$i]) !== 'hire') return false;
-    if (user_role($d['users'][$j]) !== 'work' || !profile_done($d['users'][$j])) return false;
-
-    $emp  = &$d['users'][$i];
-    $seek = &$d['users'][$j];
-    $key  = (int)$seek['id'];
-    // drop any earlier notification from this employer; add a fresh one only when selecting
-    $seek['notifs'] = array_values(array_filter($seek['notifs'] ?? [], fn($n) => (string)$n['from'] !== (string)$emp['id']));
-    if ($dir === 'undo') {
-        unset($emp['cand_swipes'][$key]);
-    } else {
-        $emp['cand_swipes'][$key] = ['d' => $dir, 'at' => time()];
-        if ($dir === 'right') $seek['notifs'][] = ['from' => $emp['id'], 'at' => time()];
-    }
-    return true;
-}
-
-/* =====================================================================
-   INTERVIEWS  (meeting id + link, scheduled by an employer for a candidate)
-   ===================================================================== */
-/* Video room provider. Free Jitsi works with no account. You can switch to your own Jitsi server. */
-function MEET_BASE() { return 'https://meet.jit.si/'; }
-
-function new_meeting_id() {                       // e.g. "k7m-4xqd-p9r"
-    $c = 'abcdefghjkmnpqrstuvwxyz23456789';
-    $s = '';
-    for ($i = 0; $i < 10; $i++) $s .= $c[random_int(0, strlen($c) - 1)];
-    return substr($s, 0, 3) . '-' . substr($s, 3, 4) . '-' . substr($s, 7, 3);
-}
-function meeting_link($mid) { return MEET_BASE() . 'EktaInterview' . str_replace('-', '', $mid); }
-function iv_end($iv) { return (int)$iv['start'] + (int)$iv['duration'] * 60; }
-
-/* cancelled | live | soon (starts within 15 min) | upcoming | ended */
-function iv_status($iv, $now = null) {
-    $now = $now ?? time();
-    if (($iv['status'] ?? '') === 'cancelled') return 'cancelled';
-    if ($now >= iv_end($iv)) return 'ended';
-    if ($now >= $iv['start']) return 'live';
-    if ($now >= $iv['start'] - 900) return 'soon';
-    return 'upcoming';
-}
-function iv_can_join($iv) {                        // 15 min before start until 1 hour after the end
-    return ($iv['status'] ?? '') !== 'cancelled' && time() >= $iv['start'] - 900 && time() < iv_end($iv) + 3600;
-}
-function iv_day_key($iv) {                         // which tab: yesterday | live (today) | tomorrow | other
-    $d = date('Y-m-d', $iv['start']);
-    if ($d === date('Y-m-d')) return 'live';
-    if ($d === date('Y-m-d', strtotime('-1 day'))) return 'yesterday';
-    if ($d === date('Y-m-d', strtotime('+1 day'))) return 'tomorrow';
-    return 'other';
-}
-function iv_date_text($iv) {
-    $k = iv_day_key($iv);
-    return $k === 'live' ? 'Today' : ($k === 'yesterday' ? 'Yesterday' : ($k === 'tomorrow' ? 'Tomorrow' : date('d M Y', $iv['start'])));
-}
-function iv_time_text($iv) { return date('g:i A', $iv['start']) . ' – ' . date('g:i A', iv_end($iv)); }
-
-/* interviews that involve this user (as employer or candidate), earliest first */
-function interviews_for($d, $uid) {
-    $out = [];
-    foreach ($d['interviews'] ?? [] as $iv)
-        if ((string)$iv['employer_id'] === (string)$uid || (string)$iv['seeker_id'] === (string)$uid) $out[] = $iv;
-    usort($out, fn($a, $b) => $a['start'] <=> $b['start']);
-    return $out;
-}
-function find_interview_by_mid($d, $mid) {
-    foreach ($d['interviews'] ?? [] as $iv) if ($iv['meeting_id'] === $mid) return $iv;
-    return null;
-}
-
-/* employer's jobs + applicants */
-function employer_jobs($d, $uid) {
-    return array_values(array_filter($d['jobs'] ?? [], fn($j) => (string)$j['employer_id'] === (string)$uid));
-}
-function job_applicants($d, $jobId) {
-    $out = [];
-    foreach ($d['users'] as $x)
-        foreach ($x['applied'] ?? [] as $a) if ($a['job_id'] === $jobId) { $out[] = [$x, (int)$a['at']]; break; }
-    usort($out, fn($a, $b) => $b[1] <=> $a[1]);
-    return $out;
-}
-
-/* extra notification items: applications (employer) and interviews (candidate) */
-function extra_notifications($u, $d, $role) {
-    $out = [];
-    if ($role === 'hire') {
-        $items = [];
-        foreach (employer_jobs($d, $u['id']) as $j)
-            foreach (job_applicants($d, $j['id']) as [$x, $at]) $items[] = [$x, $j, $at];
-        usort($items, fn($a, $b) => $b[2] <=> $a[2]);
-        foreach (array_slice($items, 0, 6) as [$x, $j, $at]) {
-            $p = $x['profile'] ?? [];
-            $out[] = ['img' => ['type' => 'pic', 'url' => pic_src($x), 'text' => $x['name']],
-                      'title' => $x['name'] . ' applied for ' . $j['title'],
-                      'desc'  => ($p['experience'] ?? '') . ' · ' . ($p['location'] ?? '') . ' · expects ₹' . number_format((int)($p['salary'] ?? 0)) . '/month',
-                      'at' => $at, 'own' => false];
-        }
-    } else {
-        foreach (interviews_for($d, $u['id']) as $iv) {
-            if ((string)$iv['seeker_id'] !== (string)$u['id']) continue;
-            if (iv_end($iv) < time() - 86400) continue;
-            $emp = find_user($d, 'id', $iv['employer_id']);
-            $who = $iv['company'] ?: ($emp['name'] ?? 'An employer');
-            $cancel = ($iv['status'] ?? '') === 'cancelled';
-            $out[] = ['img' => ['type' => 'initial', 'text' => $who],
-                      'title' => $cancel ? 'Interview cancelled by ' . $who : 'Interview scheduled with ' . $who,
-                      'desc'  => $iv['title'] . ' · ' . iv_date_text($iv) . ', ' . date('g:i A', $iv['start']) . ($cancel ? '' : ' · Meeting ID ' . $iv['meeting_id']),
-                      'at' => (int)($iv['created_at'] ?? $iv['start']), 'own' => false];
-        }
-    }
-    return $out;
-}
+/* the rest of the application code */
+require __DIR__ . '/app_lib.php';
+require __DIR__ . '/flow_lib.php';
+require __DIR__ . '/profile_lib.php';

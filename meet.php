@@ -3,6 +3,7 @@ require 'config.php';
 require_login();
 $u = current_user();
 if (!user_role($u)) { header('Location: dashboard.php'); exit; }
+subscription_gate($u);
 $role = user_role($u);
 $isEmp = $role === 'hire';
 
@@ -28,6 +29,7 @@ if (!$iv || !$mine):
     $st = iv_status($iv);
     $other = find_user($d, 'id', $isEmp ? $iv['seeker_id'] : $iv['employer_id']);
     $who = $isEmp ? ($other['name'] ?? 'Candidate') : ($iv['company'] ?: ($other['name'] ?? 'Employer'));
+    $auto = !empty($iv['auto']);
     $link = meeting_link($iv['meeting_id']);
 ?>
   <div class="meetcard">
@@ -36,9 +38,14 @@ if (!$iv || !$mine):
     <div class="muted">with <b><?= e($who) ?></b></div>
     <div class="ivstat"><?= chip_html($st, $iv) ?></div>
     <div class="panel" style="margin-top:14px">
-      <div class="kv"><span>Date</span><b><?= e(iv_date_text($iv)) ?>, <?= e(date('d M Y', $iv['start'])) ?></b></div>
-      <div class="kv"><span>Time</span><b><?= e(iv_time_text($iv)) ?></b></div>
-      <div class="kv"><span>Duration</span><b><?= (int)$iv['duration'] ?> minutes</b></div>
+      <?php if ($auto): ?>
+        <div class="kv"><span>Created</span><b><?= e(date('d M Y, g:i A', $iv['created_at'])) ?></b></div>
+        <div class="kv"><span>Joining</span><b>Any time</b></div>
+      <?php else: ?>
+        <div class="kv"><span>Date</span><b><?= e(iv_date_text($iv)) ?>, <?= e(date('d M Y', $iv['start'])) ?></b></div>
+        <div class="kv"><span>Time</span><b><?= e(iv_time_text($iv)) ?></b></div>
+        <div class="kv"><span>Duration</span><b><?= (int)$iv['duration'] ?> minutes</b></div>
+      <?php endif; ?>
       <div class="kv"><span>Meeting ID</span><b><?= e($iv['meeting_id']) ?></b></div>
       <?php if (!empty($iv['notes'])): ?><div class="kv"><span>Notes</span><b><?= e($iv['notes']) ?></b></div><?php endif; ?>
     </div>
@@ -62,7 +69,7 @@ if (!$iv || !$mine):
   </div>
 <?php endif;
 function chip_html($st, $iv) {
-    $t = ['live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starting soon'], 'upcoming' => ['up', 'Upcoming'], 'ended' => ['end', 'Ended'], 'cancelled' => ['canc', 'Cancelled']][$st];
+    $t = ['open' => ['live', '● Ready to join'], 'live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starting soon'], 'upcoming' => ['up', 'Upcoming'], 'ended' => ['end', 'Ended'], 'cancelled' => ['canc', 'Cancelled']][$st];
     return '<span class="ivchip ' . $t[0] . '">' . e($t[1]) . '</span>';
 }
 app_foot('interview', 0, $isEmp ? 'hire' : 'work');

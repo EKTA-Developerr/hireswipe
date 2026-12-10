@@ -2,18 +2,17 @@
 require 'config.php';
 require_login();
 $u = require_role('work');
-if (!profile_done($u)) { header('Location: setup.php'); exit; }
 $p = $u['profile'];
 $d = db_load();
 
-// jobs not yet swiped / applied, best match first
+// jobs not yet swiped / applied (rejected, applied and deleted jobs never come back), best match first
 $deck = [];
-foreach (all_jobs() as $j) {
-    if (isset($u['swipes'][$j['id']]) || has_applied($u, $j['id'])) continue;
+foreach (all_jobs($d) as $j) {
+    if (isset($u['swipes'][$j['id']]) || has_applied($d, $u['id'], $j['id'])) continue;
     $deck[] = [
         'id' => $j['id'], 'title' => $j['title'], 'company' => $j['company'], 'location' => $j['location'],
-        'type' => $j['type'], 'industry' => $j['industry'], 'exp' => $j['exp'], 'salary' => salary_text($j),
-        'desc' => $j['desc'], 'req' => $j['req'], 'workplace' => $j['workplace'] ?? '', 'icon' => $j['icon'], 'color' => $j['color'],
+        'type' => $j['type'], 'job_type' => $j['job_type'], 'industry' => $j['industry'], 'exp' => $j['exp'], 'salary' => salary_text($j),
+        'desc' => $j['desc'], 'req' => $j['req'], 'workplace' => $j['workplace'] ?? '', 'icon' => $j['icon'], 'color' => $j['color'], 'logo' => $j['logo'],
         'match' => match_score($j, $p),
     ];
 }
@@ -23,19 +22,19 @@ app_head('Jobs for you');
 app_topbar($u, $d, 'Hi ' . explode(' ', $u['name'])[0], 'Jobs for you');
 search_box('Search job title or company');
 ?>
-<div class="swipe-tip"><span>← Swipe left to skip</span><span>Swipe right to apply →</span></div>
+<div class="swipe-tip"><span>← Swipe left: not interested</span><span>Swipe right: interested →</span></div>
 
 <div class="deck" id="deck"></div>
 
 <div class="actions" id="actions">
-  <button class="round no" id="btnNo" aria-label="Skip this job">✕</button>
-  <button class="round yes" id="btnYes" aria-label="Apply to this job">✓</button>
+  <button class="round no" id="btnNo" aria-label="Not interested in this job">✕</button>
+  <button class="round yes" id="btnYes" aria-label="Interested in this job">✓</button>
 </div>
 
 <div class="empty" id="empty" style="display:none">
   <div class="empty-ic" id="emptyIc">🎉</div>
-  <h3 id="emptyTitle">You've seen every job</h3>
-  <p id="emptyMsg">Check your invitations, review where you applied, or look at skipped jobs again.</p>
+  <h3 id="emptyTitle">No data found</h3>
+  <p id="emptyMsg">You have seen every job for now. Check your invitations or the more jobs list.</p>
   <a class="btn" id="emptyBtn" href="apply.php">Open Apply tab</a>
 </div>
 
@@ -63,17 +62,17 @@ window.onFilter = render;
 
 function cardHTML(j) {
   return `<div class="jhead" style="background:${j.color}">
-      <div class="jlogo">${j.icon}</div><span class="match">${j.match}% match</span>
+      <div class="jlogo">${j.logo ? '<img src="' + esc(j.logo) + '" alt="">' : j.icon}</div><span class="match">${j.match}% match</span>
     </div>
     <div class="jbody">
       <h3>${esc(j.title)}</h3>
       <div class="jco">${esc(j.company)}, ${esc(j.location)}</div>
       <div class="jsal">${esc(j.salary)}</div>
-      <div class="tags"><span>${esc(j.type)}</span><span>${esc(j.industry)}</span><span>${esc(j.exp)}</span>${j.workplace ? '<span>' + esc(j.workplace) + '</span>' : ''}</div>
+      <div class="tags"><span>${esc(j.type)}</span>${j.job_type && j.job_type !== j.type ? '<span>' + esc(j.job_type) + '</span>' : ''}<span>${esc(j.industry)}</span><span>${esc(j.exp)}</span>${j.workplace ? '<span>' + esc(j.workplace) + '</span>' : ''}</div>
       <p>${esc(j.desc)}</p>
-      <ul>${j.req.map(r => '<li>' + esc(r) + '</li>').join('')}</ul>
+      ${j.req && j.req.length ? '<ul>' + j.req.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : ''}
     </div>
-    <div class="stamp yes">APPLY</div><div class="stamp no">SKIP</div>`;
+    <div class="stamp yes">INTERESTED</div><div class="stamp no">NOT INTERESTED</div>`;
 }
 
 function render() {
@@ -94,9 +93,9 @@ function render() {
   if (!show) {
     const filtered = f && f.active() && left > 0;
     document.getElementById('emptyIc').textContent    = filtered ? '🔎' : '🎉';
-    document.getElementById('emptyTitle').textContent = filtered ? 'No jobs match' : "You've seen every job";
+    document.getElementById('emptyTitle').textContent = filtered ? 'No jobs match' : 'No data found';
     document.getElementById('emptyMsg').textContent   = filtered ? 'Try a different title, location or industry.'
-                                                       : 'Check your invitations, review where you applied, or look at skipped jobs again.';
+                                                       : 'You have seen every job for now. Check your invitations or the more jobs list.';
     const btn = document.getElementById('emptyBtn');
     if (filtered) { btn.textContent = 'Clear search'; btn.href = '#'; btn.onclick = e => { e.preventDefault(); f.clear(); }; }
     else { btn.textContent = 'Open Apply tab'; btn.href = 'apply.php'; btn.onclick = null; }
@@ -152,7 +151,7 @@ function fly(el, dir) {
     body: new URLSearchParams({csrf: TOKEN, job_id: j.id, dir})
   }).then(r => r.json()).then(r => {
     if (!r.ok) toast('Could not save. Please refresh.');
-    else if (dir === 'right') toast('Applied: ' + j.title);
+    else if (dir === 'right') toast(r.match ? "It's a match! Interview ready for " + j.title : 'Interested: ' + j.title);
   }).catch(() => toast('No connection. Your last swipe may not be saved.'));
   setTimeout(() => { done.add(j.id); busy = false; render(); }, 320);
 }
@@ -174,4 +173,4 @@ function toast(msg) {
 }
 render();
 </script>
-<?php app_foot('home', count($u['invites'] ?? []));
+<?php app_foot('home', pending_invites($d, $u['id']));
