@@ -61,7 +61,7 @@
     function onFile(e) {
       var f = e.target.files[0]; if (!f || e.target === input && f.name === 'photo.jpg') return;
       if (typeof DataTransfer === 'undefined') { if (f.size > MAX) alert('Photo is too big (max 1 MB).'); return; }
-      open(f, picked); e.target.value = e.target === cam ? '' : e.target.value;
+      open(f, picked); e.target.value = '';
     }
     input.addEventListener('change', function (e) { if (e.isTrusted) onFile(e); });
     if (cam) cam.addEventListener('change', onFile);

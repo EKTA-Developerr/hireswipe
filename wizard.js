@@ -62,7 +62,7 @@
     if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.type !== 'submit') { e.preventDefault(); if (cur < N) document.getElementById('next').click(); else if (check(cur)) form.requestSubmit(); }
   });
   form.addEventListener('submit', function (e) { for (var n = 1; n <= N; n++) if (!check(n)) { e.preventDefault(); show(n); check(n); return; } });
-  form.querySelectorAll('.chips input').forEach(function (c) { c.addEventListener('change', function () { msg.textContent = ''; }); });
+  form.querySelectorAll('.chips input, input[type=file]').forEach(function (c) { c.addEventListener('change', function () { msg.textContent = ''; }); });
   var cv = document.getElementById('cvfile');                              // after choosing a CV show its name and size (C8)
   if (cv) cv.addEventListener('change', function () {
     var f = cv.files[0], i = document.getElementById('cvinfo'); if (!f) return;
