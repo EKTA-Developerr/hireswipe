@@ -16,12 +16,21 @@ $myjobs = employer_jobs($d, $uid);
 foreach ($myjobs as $j)
     foreach (job_applicants($d, $j['id']) as [$x, $at]) if (!isset($cands[(int)$x['id']])) $cands[(int)$x['id']] = [$x, 'Applied'];
 
+/* scheduling an interview that was created by a match / accepted invitation (it waits for the employer to choose a time) */
+$iid = (string)($_GET['iid'] ?? $_POST['iid'] ?? '');
+$pend = null;
+foreach ($d['interviews'] ?? [] as $iv)
+    if ($iid !== '' && $iv['id'] === $iid && (string)$iv['employer_id'] === (string)$uid && !empty($iv['unscheduled']) && ($iv['status'] ?? '') !== 'cancelled') $pend = $iv;
+if ($pend) { $sx = find_user($d, 'id', $pend['seeker_id']); if ($sx) $cands[(int)$sx['id']] = [$sx, 'Matched']; else $pend = null; }
+
 $f = ['cand' => $_GET['cand'] ?? '', 'job' => $_GET['job'] ?? '', 'date' => date('Y-m-d'),
       'time' => date('H:i', (int)ceil((time() + 600) / 1800) * 1800), 'duration' => '30', 'notes' => ''];
+if ($pend) { $_GET['cand'] = (string)$pend['seeker_id']; $f['cand'] = (string)$pend['seeker_id']; $f['job'] = (string)($pend['job_id'] ?? ''); }
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok()) {
     foreach ($f as $k => $_) $f[$k] = trim((string)($_POST[$k] ?? ''));
+    if ($pend) { $f['cand'] = (string)$pend['seeker_id']; $f['job'] = (string)($pend['job_id'] ?? ''); }
     $cid = ctype_digit($f['cand']) ? (int)$f['cand'] : 0;
     if (!$cid || !isset($cands[$cid])) $errors['cand'] = 'Choose a candidate.';
 
@@ -43,11 +52,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok()) {
         $mid = '';
         $company = $job['company'] ?? ($u['company'] ?? $u['name']);
         $title = $job['title'] ?? 'Interview';
-        db_update(function (&$dd) use ($uid, $cid, $job, $start, $f, $company, $title, &$mid) {
-            do { $mid = new_meeting_id(); } while (find_interview_by_mid($dd, $mid));
-            $dd['interviews'][] = ['id' => 'i' . bin2hex(random_bytes(4)), 'meeting_id' => $mid, 'employer_id' => $uid, 'seeker_id' => $cid,
-                'job_id' => $job['id'] ?? null, 'title' => $title, 'company' => $company, 'start' => $start, 'duration' => (int)$f['duration'],
-                'notes' => $f['notes'], 'status' => 'scheduled', 'created_at' => time()];
+        $pendId = $pend['id'] ?? null;
+        db_update(function (&$dd) use ($uid, $cid, $job, $start, $f, $company, $title, &$mid, $pendId) {
+            $slot = null;
+            if ($pendId) foreach ($dd['interviews'] as $k => $iv) if ($iv['id'] === $pendId && !empty($iv['unscheduled'])) $slot = $k;
+            if ($slot !== null) {                                   // schedule the interview that is waiting
+                $mid = $dd['interviews'][$slot]['meeting_id'];
+                $dd['interviews'][$slot] = ['start' => $start, 'duration' => (int)$f['duration'], 'notes' => $f['notes'], 'status' => 'scheduled', 'scheduled_at' => time()]
+                    + array_diff_key($dd['interviews'][$slot], ['unscheduled' => 1, 'auto' => 1]);
+                $company = $dd['interviews'][$slot]['company'] ?: $company; $title = $dd['interviews'][$slot]['title'] ?: $title;
+            } else {
+                do { $mid = new_meeting_id(); } while (find_interview_by_mid($dd, $mid));
+                $dd['interviews'][] = ['id' => 'i' . bin2hex(random_bytes(4)), 'meeting_id' => $mid, 'employer_id' => $uid, 'seeker_id' => $cid,
+                    'job_id' => $job['id'] ?? null, 'title' => $title, 'company' => $company, 'start' => $start, 'duration' => (int)$f['duration'],
+                    'notes' => $f['notes'], 'status' => 'scheduled', 'created_at' => time()];
+            }
+            notify($dd, $cid, 'work', 'meeting', 'Interview scheduled with ' . $company,
+                $title . ' · ' . date('d M Y, g:i A', $start) . ' · Open the Interview tab to join with the video link.');
         });
         $key = ['live' => 'live', 'yesterday' => 'yesterday', 'tomorrow' => 'tomorrow'][iv_day_key(['start' => $start])] ?? 'all';
         header('Location: interview.php?day=' . $key . '&created=' . urlencode($mid));
@@ -61,7 +82,7 @@ function bad($errors, $k) { return isset($errors[$k]) ? ' class="bad"' : ''; }
 app_head('Schedule interview');
 ?>
 <a href="interview.php" class="back">‹ Interviews</a>
-<h1 class="page-title" style="margin-top:8px">Schedule an interview</h1>
+<h1 class="page-title" style="margin-top:8px"><?= $pend ? 'Choose interview date and time' : 'Schedule an interview' ?></h1>
 
 <?php if (!$cands): ?>
   <div class="empty">
@@ -75,10 +96,11 @@ app_head('Schedule interview');
   <?= csrf_field() ?>
   <div class="fld">
   <label class="lbl">Candidate</label>
-  <select name="cand" required<?= bad($errors, 'cand') ?>>
+  <?php if ($pend): ?><input type="hidden" name="iid" value="<?= e($pend['id']) ?>"><?php endif; ?>
+  <select name="cand" required<?= $pend ? ' disabled' : '' ?><?= bad($errors, 'cand') ?>>
     <option value="">Choose a candidate</option>
-    <?php foreach (['Shortlisted', 'Applied'] as $grp): ?>
-      <optgroup label="<?= $grp === 'Applied' ? 'Applied to your jobs' : 'Shortlisted by you' ?>">
+    <?php foreach (['Matched', 'Shortlisted', 'Applied'] as $grp): ?>
+      <optgroup label="<?= ['Applied' => 'Applied to your jobs', 'Matched' => 'Matched with you', 'Shortlisted' => 'Shortlisted by you'][$grp] ?>">
       <?php foreach ($cands as $id => [$x, $lab]) if ($lab === $grp): ?>
         <option value="<?= $id ?>"<?= (string)$f['cand'] === (string)$id ? ' selected' : '' ?>><?= e($x['name']) ?> · <?= e($x['profile']['location'] ?? '') ?></option>
       <?php endif; ?>
@@ -90,7 +112,7 @@ app_head('Schedule interview');
 
   <div class="fld">
   <label class="lbl">For which job <span class="muted">(optional)</span></label>
-  <select name="job"<?= bad($errors, 'job') ?>>
+  <select name="job"<?= $pend ? ' disabled' : '' ?><?= bad($errors, 'job') ?>>
     <option value="">General interview</option>
     <?php foreach ($myjobs as $j): ?><option value="<?= e($j['id']) ?>"<?= $f['job'] === $j['id'] ? ' selected' : '' ?>><?= e($j['title']) ?> · <?= e($j['company']) ?></option><?php endforeach; ?>
   </select>

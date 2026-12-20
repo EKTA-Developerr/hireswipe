@@ -1,0 +1,1 @@
+[2026-12-10 20:34:41] Error: Failed opening required 'C:\xampp\htdocs\JOB/db_config.php' (include_path='C:\xampp\php\PEAR') @ config.php:52

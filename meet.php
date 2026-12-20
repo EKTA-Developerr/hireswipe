@@ -29,7 +29,8 @@ if (!$iv || !$mine):
     $st = iv_status($iv);
     $other = find_user($d, 'id', $isEmp ? $iv['seeker_id'] : $iv['employer_id']);
     $who = $isEmp ? ($other['name'] ?? 'Candidate') : ($iv['company'] ?: ($other['name'] ?? 'Employer'));
-    $auto = !empty($iv['auto']);
+    $auto = !empty($iv['auto']) && empty($iv['unscheduled']);
+    $awaiting = !empty($iv['unscheduled']);
     $link = meeting_link($iv['meeting_id']);
 ?>
   <div class="meetcard">
@@ -38,7 +39,9 @@ if (!$iv || !$mine):
     <div class="muted">with <b><?= e($who) ?></b></div>
     <div class="ivstat"><?= chip_html($st, $iv) ?></div>
     <div class="panel" style="margin-top:14px">
-      <?php if ($auto): ?>
+      <?php if ($awaiting): ?>
+        <div class="kv"><span>Date and time</span><b>Not scheduled yet</b></div>
+      <?php elseif ($auto): ?>
         <div class="kv"><span>Created</span><b><?= e(date('d M Y, g:i A', $iv['created_at'])) ?></b></div>
         <div class="kv"><span>Joining</span><b>Any time</b></div>
       <?php else: ?>
@@ -46,13 +49,17 @@ if (!$iv || !$mine):
         <div class="kv"><span>Time</span><b><?= e(iv_time_text($iv)) ?></b></div>
         <div class="kv"><span>Duration</span><b><?= (int)$iv['duration'] ?> minutes</b></div>
       <?php endif; ?>
-      <div class="kv"><span>Meeting ID</span><b><?= e($iv['meeting_id']) ?></b></div>
+      <?php if (!$awaiting): ?><div class="kv"><span>Meeting ID</span><b><?= e($iv['meeting_id']) ?></b></div><?php endif; ?>
       <?php if (!empty($iv['notes'])): ?><div class="kv"><span>Notes</span><b><?= e($iv['notes']) ?></b></div><?php endif; ?>
     </div>
 
     <?php if (iv_can_join($iv)): ?>
       <a class="btn livebtn" href="<?= e($link) ?>" target="_blank" rel="noopener">🎥 Join video call</a>
       <p class="hint center">Opens in a new tab. Allow camera and microphone when your browser asks.</p>
+    <?php elseif ($awaiting): ?>
+      <button class="btn" disabled style="opacity:.55">Waiting for the interview to be scheduled</button>
+      <?php if ($isEmp): ?><a class="btn sm" style="margin-top:10px" href="interview_new.php?iid=<?= e($iv['id']) ?>">📅 Schedule now</a>
+      <?php else: ?><p class="hint center">The company will choose a date and time. You will get a notification with the link.</p><?php endif; ?>
     <?php elseif ($st === 'cancelled'): ?>
       <div class="error" style="margin-top:14px">This interview was cancelled.</div>
     <?php elseif ($st === 'ended'): ?>
@@ -62,14 +69,16 @@ if (!$iv || !$mine):
       <p class="hint center">Starts <?= e(date('g:i A', $iv['start'])) ?>. This page will let you in then.</p>
     <?php endif; ?>
 
+    <?php if (!$awaiting): ?>
     <div class="copyrow">
       <button type="button" class="btn sm ghost" data-copy="<?= e($iv['meeting_id']) ?>">Copy meeting ID</button>
       <button type="button" class="btn sm ghost" data-copy="<?= e($link) ?>">Copy link</button>
     </div>
+    <?php endif; ?>
   </div>
 <?php endif;
 function chip_html($st, $iv) {
-    $t = ['open' => ['live', '● Ready to join'], 'live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starting soon'], 'upcoming' => ['up', 'Upcoming'], 'ended' => ['end', 'Ended'], 'cancelled' => ['canc', 'Cancelled']][$st];
+    $t = ['awaiting' => ['soon', 'Awaiting schedule'], 'open' => ['live', '● Ready to join'], 'live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starting soon'], 'upcoming' => ['up', 'Upcoming'], 'ended' => ['end', 'Ended'], 'cancelled' => ['canc', 'Cancelled']][$st];
     return '<span class="ivchip ' . $t[0] . '">' . e($t[1]) . '</span>';
 }
 app_foot('interview', 0, $isEmp ? 'hire' : 'work');

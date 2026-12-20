@@ -17,7 +17,7 @@ function pic_src($u) {
     return empty($p['picture']) ? '' : 'file.php?t=pic&u=' . (int)$u['id'] . '&v=' . (int)($p['updated'] ?? 0);
 }
 function avatar_color($seed) {
-    $c = ['#6a11cb', '#2575fc', '#0ea5a4', '#e11d48', '#f59e0b', '#8b5cf6', '#16a34a', '#c026d3'];
+    $c = ['#6a11cb', '#2575fc', '#0ea5a4', '#4f46e5', '#2563eb', '#8b5cf6', '#16a34a', '#0891b2'];
     return $c[abs(crc32((string)$seed)) % count($c)];
 }
 function initials_of($name) {
@@ -152,6 +152,10 @@ function seeker_swipe(&$d, $sid, $job, $dir) {
     $a = app_get($d, $job, $sid);
     $d['applications'][$a]['seeker_interested'] = true;
     $d['applications'][$a]['updated_at'] = time();
+    // tell the employer a candidate showed interest in their job (once per candidate and job)
+    notify($d, $job['employer_id'], 'hire', 'applied', $d['users'][$u]['name'] . ' is interested in ' . $job['title'],
+        exp_text($d['users'][$u]['profile']['experience'] ?? '') . ' · ' . ($d['users'][$u]['profile']['location'] ?? '') . ' · expects ' . money($d['users'][$u]['profile']['salary'] ?? 0) . '/month',
+        notif_img_for_user($d['users'][$u]), 'interest:' . $job['id'] . ':' . $sid);
     try_match($d, $job['employer_id'], $sid, $job['id']);
     return true;
 }
@@ -206,7 +210,7 @@ function create_interview(&$d, $eid, $sid, $job, $via = 'match') {
     do { $mid = new_meeting_id(); } while (find_interview_by_mid($d, $mid));
     $iv = ['id' => new_id('i'), 'meeting_id' => $mid, 'employer_id' => (int)$eid, 'seeker_id' => (int)$sid, 'job_id' => $job['id'],
            'title' => $job['title'], 'company' => $job['company'], 'start' => time(), 'duration' => 0, 'notes' => '', 'status' => 'scheduled',
-           'auto' => true, 'via' => $via, 'created_at' => time()];
+           'auto' => true, 'unscheduled' => true, 'via' => $via, 'created_at' => time()];   // waits until the employer picks a date and time
     $d['interviews'][] = $iv;
     $a = app_index($d, $job['id'], $sid);
     if ($a !== null) $d['applications'][$a]['video_link'] = meeting_link($mid);
@@ -215,9 +219,9 @@ function create_interview(&$d, $eid, $sid, $job, $via = 'match') {
     $emp = $d['users'][$ei]; $seek = $d['users'][$si];
     $type = $via === 'match' ? 'match' : 'meeting';
     notify($d, $sid, 'work', $type, $via === 'match' ? "It's a match with " . $job['company'] : 'Interview scheduled with ' . $job['company'],
-        $job['title'] . ' · Your video interview link is ready in the Interview tab.', notif_img_for_user($emp, true));
+        $job['title'] . ' · Waiting for ' . $job['company'] . ' to set the interview date and time. You will be notified.', notif_img_for_user($emp, true));
     notify($d, $eid, 'hire', $type, $via === 'match' ? "It's a match with " . $seek['name'] : 'Interview scheduled with ' . $seek['name'],
-        $job['title'] . ' · Your video interview link is ready in the Interview tab.', notif_img_for_user($seek));
+        $job['title'] . ' · Open the Interview tab and choose a date and time for the interview.', notif_img_for_user($seek));
     return $iv;
 }
 /* employer invites a candidate to one of their jobs: 'ok' | 'dup' | 'applied' | 'bad' */
@@ -280,12 +284,13 @@ function new_meeting_id() {                       // e.g. "k7m-4xqd-p9r"
     for ($i = 0; $i < 10; $i++) $s .= $c[random_int(0, strlen($c) - 1)];
     return substr($s, 0, 3) . '-' . substr($s, 3, 4) . '-' . substr($s, 7, 3);
 }
-function meeting_link($mid) { return MEET_BASE() . 'EktaInterview' . str_replace('-', '', $mid); }
+function meeting_link($mid) { return MEET_BASE() . 'HireSwipeInterview' . str_replace('-', '', $mid); }
 function iv_end($iv) { return (int)$iv['start'] + (int)$iv['duration'] * 60; }
 /* cancelled | open (created automatically, join any time) | live | soon (starts within 15 min) | upcoming | ended */
 function iv_status($iv, $now = null) {
     $now = $now ?? time();
     if (($iv['status'] ?? '') === 'cancelled') return 'cancelled';
+    if (!empty($iv['unscheduled'])) return 'awaiting';
     if (!empty($iv['auto'])) return 'open';
     if ($now >= iv_end($iv)) return 'ended';
     if ($now >= $iv['start']) return 'live';
@@ -294,11 +299,12 @@ function iv_status($iv, $now = null) {
 }
 function iv_can_join($iv) {                        // automatic ones: always; scheduled ones: 15 min before start until 1 hour after the end
     if (($iv['status'] ?? '') === 'cancelled') return false;
+    if (!empty($iv['unscheduled'])) return false;
     if (!empty($iv['auto'])) return true;
     return time() >= $iv['start'] - 900 && time() < iv_end($iv) + 3600;
 }
 function iv_day_key($iv) {                         // which tab: yesterday | live (today) | tomorrow | other
-    if (!empty($iv['auto'])) return 'live';
+    if (!empty($iv['auto']) || !empty($iv['unscheduled'])) return 'live';
     $d = date('Y-m-d', $iv['start']);
     if ($d === date('Y-m-d')) return 'live';
     if ($d === date('Y-m-d', strtotime('-1 day'))) return 'yesterday';
@@ -347,7 +353,7 @@ function employer_can_see_cv($d, $eid, $sid) {
    ===================================================================== */
 function app_head($title) {
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#5b21b6"><meta name="mobile-web-app-capable" content="yes">'
-       . '<title>' . e($title) . '</title><link rel="stylesheet" href="style.css"></head><body class="app"><div class="app-wrap">';
+       . '<title>' . e($title) . '</title><link rel="stylesheet" href="style.css?v=' . (int)@filemtime(__DIR__ . '/style.css') . '"></head><body class="app"><div class="app-wrap">';
 }
 function app_foot($active = '', $badge = 0, $role = 'work') {
     echo '</div>';
@@ -358,7 +364,7 @@ function app_foot($active = '', $badge = 0, $role = 'work') {
             : ['home' => ['home.php', '🏠', 'Home'], 'apply' => ['apply.php', '📋', 'Apply'],
                'interview' => ['interview.php', '🎥', 'Interview'], 'profile' => ['profile.php', '👤', 'Profile']];
         $me = current_user();
-        echo '<nav class="tabbar"><div class="sb-brand"><span class="sb-logo">🤝</span><b>Ekta</b></div>';
+        echo '<nav class="tabbar"><div class="sb-brand"><span class="sb-logo">🤝</span><b>HireSwipe</b></div>';
         foreach ($items as $k => $it) {
             echo '<a href="' . $it[0] . '" class="' . ($active === $k ? 'on' : '') . '"><span class="ic">' . $it[1] . '</span>' . $it[2];
             if ($k === 'apply' && $badge > 0) echo '<b class="dot">' . (int)$badge . '</b>';

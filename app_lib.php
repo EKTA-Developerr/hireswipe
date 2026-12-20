@@ -46,7 +46,7 @@ function upload_dir() {
         if (!file_exists($main . '/.htaccess')) @file_put_contents($main . '/.htaccess', "Require all denied\n");
         return $main;
     }
-    $tmp = sys_get_temp_dir() . '/ekta_uploads';   // fallback if folder is not writable
+    $tmp = sys_get_temp_dir() . "/hireswipe_uploads";   // fallback if folder is not writable
     if (!is_dir($tmp)) @mkdir($tmp, 0755);
     return $tmp;
 }
@@ -64,6 +64,8 @@ function save_upload($f, $exts, $label, $max = MAX_IMAGE) {
     if ($ext === 'jpg' || $ext === 'jpeg') $ok = substr($head, 0, 3) === "\xFF\xD8\xFF";
     elseif ($ext === 'png') $ok = substr($head, 0, 8) === "\x89PNG\r\n\x1a\n";
     elseif ($ext === 'pdf') $ok = substr($head, 0, 4) === '%PDF';
+    if ($ok && ($ext === 'jpg' || $ext === 'jpeg' || $ext === 'png')) $ok = @getimagesize($f['tmp_name']) !== false;          // really an image
+    if ($ok && $ext === 'pdf' && class_exists('finfo')) $ok = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']) === 'application/pdf';   // really a PDF
     if (!$ok) return [null, "$label file looks damaged or is the wrong type.", null];
     $name = bin2hex(random_bytes(10)) . '.' . $ext;
     $moved = is_uploaded_file($f['tmp_name']) ? @move_uploaded_file($f['tmp_name'], upload_dir() . '/' . $name)
@@ -156,7 +158,7 @@ function job_from_post($pj, $d = null) {
     $ind = $pj['industry'] ?? (($emp['employer'] ?? [])['industry'] ?? '');
     $k = max(0, (int)array_search($ind, INDUSTRY_LIST(), true));
     $icons  = ['💼', '📐', '🎓', '⚙️', '🌾', '🏛️', '🩺', '🏨', '👥', '💻', '🛡️', '⚖️', '🏭', '🚚', '📣', '⛏️', '🏠', '🛍️', '📈'];
-    $colors = ['#6a11cb', '#8b5cf6', '#2563eb', '#475569', '#16a34a', '#0ea5a4', '#e11d48', '#ea580c', '#db2777', '#2575fc', '#b45309', '#7c3aed', '#64748b', '#0891b2', '#c026d3', '#a16207', '#be185d', '#d97706', '#059669'];
+    $colors = ['#6a11cb', '#2575fc', '#5b21b6', '#4f46e5', '#2563eb', '#7c3aed', '#8b5cf6', '#0891b2', '#0ea5a4', '#1d4ed8'];
     $sal = isset($pj['salary']) ? (int)$pj['salary'] : (int)(($pj['min'] ?? 0) + ($pj['max'] ?? 0)) / 2;
     return ['id' => (string)$pj['id'], 'title' => $pj['title'], 'company' => $pj['company'], 'location' => $pj['location'],
             'type' => $pj['emp_type'] ?? '', 'job_type' => $pj['job_type'] ?? '', 'industry' => $ind,

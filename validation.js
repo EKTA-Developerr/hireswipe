@@ -11,7 +11,7 @@
       if (v.length < 2) return 'Name must be at least 2 characters.';
       if (!/^[\p{L}][\p{L} .'-]*$/u.test(v)) return 'Name can contain only letters and spaces.';
     }
-    if (type === 'email' && !EMAIL.test(v)) return 'Enter a valid email address.';
+    if (type === 'email' && !EMAIL.test(v)) return 'Enter a valid email.';
     if (type === 'tel') {
       var d = v.replace(/\D/g, '');
       if (!/^[\d\s+()-]+$/.test(v)) return 'Phone can contain only digits.';

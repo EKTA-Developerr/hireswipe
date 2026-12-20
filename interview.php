@@ -29,7 +29,7 @@ $all = interviews_for($d, $uid);
 $count = ['yesterday' => 0, 'live' => 0, 'tomorrow' => 0, 'all' => count($all)];
 foreach ($all as $iv) { $k = iv_day_key($iv); if (isset($count[$k])) $count[$k]++; }
 $list = array_values(array_filter($all, fn($iv) => $day === 'all' || iv_day_key($iv) === $day));
-$rank = ['open' => 0, 'live' => 0, 'soon' => 1, 'upcoming' => 2, 'ended' => 3, 'cancelled' => 4];
+$rank = ['awaiting' => 0, 'open' => 0, 'live' => 0, 'soon' => 1, 'upcoming' => 2, 'ended' => 3, 'cancelled' => 4];
 if ($day === 'live') usort($list, fn($a, $b) => [$rank[iv_status($a)], $a['start']] <=> [$rank[iv_status($b)], $b['start']]);
 
 function in_text($ts) {
@@ -40,7 +40,7 @@ function in_text($ts) {
 }
 function chip($iv) {
     $st = iv_status($iv);
-    $map = ['open' => ['live', '● Ready to join'], 'live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starts ' . in_text($iv['start'])], 'upcoming' => ['up', 'Starts ' . in_text($iv['start'])],
+    $map = ['awaiting' => ['soon', '⏳ Awaiting schedule'], 'open' => ['live', '● Ready to join'], 'live' => ['live', '● LIVE NOW'], 'soon' => ['soon', 'Starts ' . in_text($iv['start'])], 'upcoming' => ['up', 'Starts ' . in_text($iv['start'])],
             'ended' => ['end', 'Ended'], 'cancelled' => ['canc', 'Cancelled']];
     return '<span class="ivchip ' . $map[$st][0] . '">' . e($map[$st][1]) . '</span>';
 }
@@ -83,7 +83,7 @@ app_head('Interviews');
   <div class="empty">
     <div class="empty-ic"><?= $day === 'live' ? '🎥' : '📅' ?></div>
     <h3>No data found</h3>
-    <p><?= $isEmp ? 'An interview is created automatically when you and a job seeker are both interested. You can also schedule one yourself.' : 'When you and an employer are both interested, your interview shows here with the video link.' ?></p>
+    <p><?= $isEmp ? 'When you and a job seeker are both interested, the interview shows here and you choose its date and time. You can also schedule one yourself.' : 'When you and an employer are both interested, your interview shows here. The video link appears once the company schedules it.' ?></p>
     <?php if ($isEmp): ?><a class="btn" href="interview_new.php">＋ Schedule interview</a><?php endif; ?>
   </div>
 <?php endif; ?>
@@ -103,11 +103,14 @@ app_head('Interviews');
       </div>
       <?= chip($iv) ?>
     </div>
-    <?php if (!empty($iv['auto'])): ?>
+    <?php if (!empty($iv['unscheduled'])): ?>
+      <div class="ivwhen">🗓 <?= $isEmp ? 'Both of you are interested. <b>Choose a date and time</b> to schedule this interview.' : 'Waiting for <b>' . e($iv['company'] ?: 'the company') . '</b> to set the date and time.' ?></div>
+    <?php elseif (!empty($iv['auto'])): ?>
       <div class="ivwhen">🗓 Created <b><?= e(lcfirst(time_ago($iv['created_at']))) ?></b> <span class="muted">· join any time</span></div>
     <?php else: ?>
       <div class="ivwhen">🗓 <b><?= e(iv_date_text($iv)) ?></b> · <?= e(iv_time_text($iv)) ?> <span class="muted">(<?= (int)$iv['duration'] ?> min)</span></div>
     <?php endif; ?>
+    <?php if (empty($iv['unscheduled'])): ?>
     <div class="ivmeet">
       <div><small>Meeting ID</small><b><?= e($iv['meeting_id']) ?></b></div>
       <button type="button" class="copy" data-copy="<?= e($iv['meeting_id']) ?>">Copy ID</button>
@@ -116,10 +119,14 @@ app_head('Interviews');
       <div class="ivlink"><small>Meeting link</small><a href="<?= e(meeting_link($iv['meeting_id'])) ?>" target="_blank" rel="noopener"><?= e(meeting_link($iv['meeting_id'])) ?></a></div>
       <button type="button" class="copy" data-copy="<?= e(meeting_link($iv['meeting_id'])) ?>">Copy</button>
     </div>
+    <?php endif; ?>
     <?php if (!empty($iv['notes'])): ?><div class="muted sm" style="margin-top:8px">📝 <?= e($iv['notes']) ?></div><?php endif; ?>
     <div class="ivbtns">
       <?php if ($st === 'cancelled'): ?>
         <span class="muted sm">This interview was cancelled.</span>
+      <?php elseif ($st === 'awaiting'): ?>
+        <?php if ($isEmp): ?><a class="btn sm" href="interview_new.php?iid=<?= e($iv['id']) ?>">📅 Schedule now</a>
+        <?php else: ?><span class="muted sm">You will get a notification and the video link once it is scheduled.</span><?php endif; ?>
       <?php elseif (iv_can_join($iv)): ?>
         <a class="btn sm <?= in_array($st, ['live', 'open']) ? 'livebtn' : '' ?>" href="meet.php?id=<?= e($iv['meeting_id']) ?>">🎥 Join now</a>
       <?php elseif ($st === 'ended'): ?>
@@ -128,7 +135,7 @@ app_head('Interviews');
         <a class="btn sm ghost" href="meet.php?id=<?= e($iv['meeting_id']) ?>">Details</a>
         <span class="muted sm">Join opens 15 min before the start</span>
       <?php endif; ?>
-      <?php if ($isEmp && in_array($st, ['upcoming', 'soon', 'live', 'open'], true)): ?>
+      <?php if ($isEmp && in_array($st, ['awaiting', 'upcoming', 'soon', 'live', 'open'], true)): ?>
         <form method="post" onsubmit="return confirm('Cancel this interview?')"><?= csrf_field() ?>
           <input type="hidden" name="action" value="cancel"><input type="hidden" name="iid" value="<?= e($iv['id']) ?>"><input type="hidden" name="day" value="<?= e($day) ?>">
           <button class="btn sm ghost danger">Cancel</button></form>

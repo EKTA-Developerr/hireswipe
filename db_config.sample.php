@@ -10,7 +10,7 @@ function EKTA_DB() {
     return [
         'host' => getenv('EKTA_DB_HOST') ?: '127.0.0.1',
         'port' => getenv('EKTA_DB_PORT') ?: '3306',
-        'name' => getenv('EKTA_DB_NAME') ?: 'ekta',
+        'name' => getenv('EKTA_DB_NAME') ?: 'hireswipe',
         'user' => getenv('EKTA_DB_USER') ?: 'root',
         'pass' => $pass === false ? '' : $pass,
     ];

@@ -97,14 +97,15 @@ function render() {
   document.querySelector('.swipe-tip').style.display = show ? '' : 'none';
   document.getElementById('empty').style.display = show ? 'none' : 'block';
   if (!show) {
-    const filtered = f && f.active() && left > 0;
+    const filtered = f && f.active();
     document.getElementById('emptyIc').textContent    = filtered ? '🔎' : (ALL.length ? '🎉' : '👥');
     document.getElementById('emptyTitle').textContent = filtered ? 'No candidates match' : 'No data found';
-    document.getElementById('emptyMsg').textContent   = filtered ? 'Try a different name, location or industry.'
+    document.getElementById('emptyMsg').textContent   = filtered ? 'This search only covers candidates still waiting here. Anyone you already swiped is not shown, so use Search people to find them.'
                                                        : (ALL.length ? 'You have seen every candidate for now. Search people to invite them.' : 'User not found. Job seekers will appear here once they finish their profile.');
     const btn = document.getElementById('emptyBtn');
-    if (filtered) { btn.textContent = 'Clear search'; btn.href = '#'; btn.onclick = e => { e.preventDefault(); f.clear(); }; }
-    else { btn.textContent = 'Search people'; btn.href = 'search.php'; btn.onclick = null; }
+    btn.textContent = 'Search all people';
+    btn.href = filtered && f.get().q ? 'search.php?tab=people&q=' + encodeURIComponent(f.get().q) : 'search.php';
+    btn.onclick = null;
     return;
   }
   for (let i = Math.min(vis.length, 3) - 1; i >= 0; i--) {

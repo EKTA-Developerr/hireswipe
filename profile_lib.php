@@ -197,7 +197,7 @@ function seeker_blocks($v, $err, $old, $extras = false) {
                . '<input type="hidden" name="ticket_keep[]" value="' . e($t['file'] ?? '') . '"></div>';
     }
     $B = [];
-    $B['name'] = ['What is your name?', 'Employers see this first.', fld_text('name', $v['name'] ?? '', 'e.g. Ekta Patel', $err), ['name']];
+    $B['name'] = ['What is your name?', 'Employers see this first.', fld_text('name', $v['name'] ?? '', 'e.g. Asha Patel', $err), ['name']];
     $B['age'] = ['How old are you?', '', '<input type="number" name="age" value="' . e($v['age'] ?? '') . '" min="14" max="90" placeholder="e.g. 24" required' . (isset($err['age']) ? ' class="invalid"' : '') . '>' . fld_err($err, 'age'), ['age']];
     $B['location'] = ['Where are you located?', 'Type your address and pin it on the map.', fld_map($v['location'] ?? '', $v['lat'] ?? '', $v['lng'] ?? '', $err), ['location']];
     $B['nationality'] = ['What is your nationality?', '', fld_text('nationality', $v['nationality'] ?? '', 'Start typing...', $err, 'list="nat"') . '<datalist id="nat">' . implode('', array_map(fn($n) => '<option value="' . e($n) . '">', NATIONALITIES())) . '</datalist>', ['nationality']];

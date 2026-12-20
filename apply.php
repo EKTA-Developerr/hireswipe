@@ -21,7 +21,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok()) {
             $msg = 'Applied to ' . $job['title'];
         } elseif ($act === 'withdraw' && $job) {
             $a = app_index($d, $job['id'], $uid);
-            if ($a !== null) { $d['applications'][$a]['applied'] = false; $d['applications'][$a]['updated_at'] = time(); }
+            if ($a !== null) { $d['applications'][$a]['applied'] = false; $d['applications'][$a]['seeker_interested'] = false; $d['applications'][$a]['updated_at'] = time(); }
+            $ui = user_index($d, $uid); if ($ui !== null) unset($d['users'][$ui]['swipes'][$job['id']]);
             $msg = 'Application withdrawn';
         }
     });
@@ -52,7 +53,10 @@ function list_rows($d, $u, $tab, $q, $industry) {
         usort($rows, fn($a, $b) => $b[1]['created_at'] <=> $a[1]['created_at']);
     } elseif ($tab === 'applied') {
         foreach ($d['applications'] ?? [] as $a) {
-            if ((string)$a['seeker_id'] !== (string)$uid || empty($a['applied']) || isset($seen[$a['job_id']])) continue;
+            if ((string)$a['seeker_id'] !== (string)$uid || isset($seen[$a['job_id']])) continue;
+            // formally applied, or only swiped right (Interested) and not applied yet
+            $interestedOnly = empty($a['applied']) && !empty($a['seeker_interested']) && (($u['swipes'][$a['job_id']] ?? '') === 'right');
+            if (empty($a['applied']) && !$interestedOnly) continue;
             $j = job_by_id($a['job_id'], $d);
             if (!$j || $j['deleted'] || !hay_ok($j, $q)) continue;
             $seen[$a['job_id']] = 1; $rows[] = [$j, $a];
@@ -91,6 +95,9 @@ function render_rows($rows, $tab, $u) {
             job_row($j, '<div class="pill inv">Invited you · ' . e(date('d M', $x['created_at'])) . '</div>',
                 '<div class="tags"><span>' . e($j['type']) . '</span><span>' . e($j['workplace']) . '</span></div>',
                 post_btn('Accept', 'accept', $j['id'], 'invites', '', '', $x['id']) . post_btn('Decline', 'decline', $j['id'], 'invites', 'ghost', '', $x['id']));
+        } elseif ($tab === 'applied' && empty($x['applied'])) {      // swiped right (Interested) but not applied yet
+            job_row($j, '<div class="pill inv">Interested · ' . e(date('d M Y', $x['updated_at'] ?? $x['created_at'])) . '</div>', '<p class="note">You showed interest. Tap Apply so the company sees your application.</p>',
+                post_btn('Apply', 'apply', $j['id'], 'applied'));
         } elseif ($tab === 'applied') {
             job_row($j, '<div class="pill ok">Applied · ' . e(date('d M Y', $x['applied_at'] ?? $x['created_at'])) . '</div>', '',
                 post_btn('Withdraw', 'withdraw', $j['id'], 'applied', 'ghost danger', 'Withdraw your application for ' . $j['title'] . '?'));

@@ -9,7 +9,7 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
-  background: linear-gradient(-45deg, #6a11cb, #2575fc, #ff6a95, #7f00ff);
+  background: linear-gradient(-45deg, #6a11cb, #2575fc, #4f8cff, #7f00ff);
   background-size: 400% 400%;
   animation: bgMove 14s ease infinite;
   overflow-x: hidden;
@@ -603,7 +603,7 @@ body:not(.app) button.btn-red { background: #dc2626; }
 
 /* ---------- tablet / desktop: phone-sized app in the middle ---------- */
 @media (min-width: 700px) {
-  body.app { background: linear-gradient(-45deg, #6a11cb, #2575fc, #ff6a95, #7f00ff); background-size: 400% 400%; animation: bgMove 14s ease infinite; padding: 26px 0; }
+  body.app { background: linear-gradient(-45deg, #6a11cb, #2575fc, #4f8cff, #7f00ff); background-size: 400% 400%; animation: bgMove 14s ease infinite; padding: 26px 0; }
   body.app::before, body.app::after { display: block; }
   .app-wrap { max-width: 430px; min-height: calc(100vh - 52px); padding-top: 22px; background: var(--soft); border-radius: 40px; overflow: hidden; z-index: 1;
     box-shadow: 0 30px 80px rgba(20, 5, 80, .45); }
@@ -707,7 +707,7 @@ body:not(.app) button.btn-red { background: #dc2626; }
   body:not(.app) { flex-direction: row; align-items: stretch; justify-content: stretch; padding: 0; background: #fff; animation: none; overflow: hidden; }
   body:not(.app)::before, body:not(.app)::after { display: none; }
   .auth-hero { flex: 1 1 52%; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; text-align: left; padding: 64px clamp(48px, 6vw, 110px);
-    background: radial-gradient(520px 520px at 100% 0%, rgba(255, 255, 255, .22), transparent 70%), radial-gradient(420px 420px at 0% 100%, rgba(255, 106, 149, .35), transparent 70%), var(--hero); }
+    background: radial-gradient(520px 520px at 100% 0%, rgba(255, 255, 255, .22), transparent 70%), radial-gradient(420px 420px at 0% 100%, rgba(79, 140, 255, .35), transparent 70%), var(--hero); }
   .hero-logo { width: 92px; height: 92px; font-size: 46px; margin: 0 0 20px; }
   .auth-hero h1 { font-size: 58px; }
   .auth-hero p { font-size: 20px; margin-top: 8px; }
@@ -793,9 +793,9 @@ body:not(.app) button.btn-red { background: #dc2626; }
 body:not(.app) button.btn-outline { background: #fff; color: var(--p1); border: 2px solid #d9d0f5; box-shadow: none; }
 body:not(.app) button.btn-outline:hover { background: #f6f2ff; border-color: var(--p1); }
 
-/* desktop split-screen: hide the "Ekta" title and tagline on the brand panel */
+/* desktop split-screen: hide the "HireSwipe" title and tagline on the brand panel */
 @media (min-width: 960px) {
-  .auth-hero h1, .auth-hero > p { display: none; }
+  .auth-hero .hero-logo { display: none; }
   .hero-logo { margin-bottom: 8px; }
   .auth-points { margin-top: 26px; }
 }
@@ -891,3 +891,5 @@ input.ro { background: #f3f1fb; color: #6b7090; }
 .pill.off { background: #f1f1f5; color: #6b7090; }
 .ivchip.live { }
 @media (min-width: 700px) { .plans { grid-template-columns: repeat(3, 1fr); } }
+
+.tagline { margin: 4px 0 6px; font-size: 14px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: rgba(255,255,255,.95); }

@@ -72,13 +72,17 @@ function demo_dataset() {
                    'created_at' => $at, 'updated_at' => $at, 'applied_at' => $applied ? $at : null];
     };
     $app('jd1', 9100001, true, true, true, $now - 5000);      // a match: interview created below
-    $app('jd1', 9100002, true, true, false, $now - 4000);     // applied, waiting for the employer
+    $app('jd1', 9100002, true, true, true, $now - 4000);      // applied and shortlisted: interview already scheduled below
     $app('jd2', 9100003, false, true, false, $now - 3000);    // only interested
     $app('jd4', 9100006, true, true, false, $now - 2000);
     $mid = 'k7m-4xqd-p9r';
     $ivs[] = ['id' => 'ivd1', 'meeting_id' => $mid, 'employer_id' => 9200001, 'seeker_id' => 9100001, 'job_id' => 'jd1', 'title' => 'Junior Web Developer', 'company' => 'BrightPath Tech',
-              'start' => $now - 4800, 'duration' => 0, 'notes' => '', 'status' => 'scheduled', 'auto' => true, 'via' => 'match', 'created_at' => $now - 4800];
+              'start' => $now - 4800, 'duration' => 0, 'notes' => '', 'status' => 'scheduled', 'auto' => true, 'unscheduled' => true, 'via' => 'match', 'created_at' => $now - 4800];   // matched: waits for the employer to pick a time
     $apps[0]['video_link'] = meeting_link($mid);
+    $mid2 = 'p2r-9m3k-w5x';
+    $ivs[] = ['id' => 'ivd2', 'meeting_id' => $mid2, 'employer_id' => 9200001, 'seeker_id' => 9100002, 'job_id' => 'jd1', 'title' => 'Junior Web Developer', 'company' => 'BrightPath Tech',
+              'start' => $now + 3600, 'duration' => 30, 'notes' => 'Please keep your CV ready', 'status' => 'scheduled', 'scheduled_at' => $now - 600, 'via' => 'match', 'created_at' => $now - 3000];
+    $apps[1]['video_link'] = meeting_link($mid2);
     $invs[] = ['id' => 'vd1', 'employer_id' => 9200001, 'seeker_id' => 9100004, 'job_id' => 'jd3', 'status' => 'pending', 'created_at' => $now - 3600, 'updated_at' => $now - 3600];
     $invs[] = ['id' => 'vd2', 'employer_id' => 9200002, 'seeker_id' => 9100005, 'job_id' => 'jd5', 'status' => 'pending', 'created_at' => $now - 1800, 'updated_at' => $now - 1800];
     $n = function ($uid, $role, $type, $t, $m, $at) use (&$notes) { $notes[] = ['id' => 'nd' . count($notes), 'user_id' => $uid, 'role' => $role, 'type' => $type, 'title' => $t, 'message' => $m,

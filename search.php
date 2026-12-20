@@ -104,7 +104,11 @@ function s_render($rows, $tab, $d, $uid, $myJobs) {
             [$x, $j, $a, $at] = $r;
             s_person($x, '<div class="jco">Applied for ' . e($j['title']) . '</div><div class="muted sm">' . e(lcfirst(time_ago($at))) . '</div>');
             echo '</div><div class="row-btns">';
-            if (!empty($a['employer_interested'])) echo '<a class="btn sm" href="interview.php">🎥 Interview ready</a>';
+            $wait = null;                                   // an interview that still needs a date and time
+            foreach ($d['interviews'] ?? [] as $iv)
+                if ((string)$iv['employer_id'] === (string)$uid && (string)$iv['seeker_id'] === (string)$x['id'] && ($iv['job_id'] ?? null) === $j['id'] && !empty($iv['unscheduled']) && ($iv['status'] ?? '') !== 'cancelled') $wait = $iv;
+            if ($wait) echo '<a class="btn sm" href="interview_new.php?iid=' . e($wait['id']) . '">📅 Schedule interview</a>';
+            elseif (!empty($a['employer_interested'])) echo '<a class="btn sm" href="interview.php">🎥 Interview ready</a>';
             else echo '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="interest"><input type="hidden" name="tab" value="applied"><input type="hidden" name="sid" value="' . (int)$x['id'] . '"><input type="hidden" name="job_id" value="' . e($j['id']) . '"><button class="btn sm">✓ Interested</button></form>';
             echo '</div>';
         }

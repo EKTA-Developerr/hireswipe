@@ -6,7 +6,7 @@ date_default_timezone_set('Asia/Kolkata');
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
 function ekta_is_local() { return in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true); }
-function ekta_log($msg) { @file_put_contents(__DIR__ . '/ekta_error.log', '[' . date('Y-m-d H:i:s') . '] ' . $msg . "\n", FILE_APPEND); error_log('[Ekta] ' . $msg); }
+function ekta_log($msg) { @file_put_contents(__DIR__ . '/hireswipe_error.log', '[' . date('Y-m-d H:i:s') . '] ' . $msg . "\n", FILE_APPEND); error_log('[HireSwipe] ' . $msg); }
 function ekta_friendly_error($detail = '') {
     if (!headers_sent()) http_response_code(500);
     $ajax = (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'json') !== false) || (isset($_SERVER['HTTP_X_REQUESTED_WITH']));
@@ -59,7 +59,7 @@ function db_fail($e) {
     echo '<!DOCTYPE html><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Database not connected</title>'
        . '<body style="font-family:Segoe UI,Arial,sans-serif;background:#f3f1fb;margin:0;padding:24px"><div style="max-width:560px;margin:8vh auto;background:#fff;border-radius:22px;padding:28px;box-shadow:0 10px 30px rgba(60,40,120,.12)">'
        . '<h2 style="margin:0 0 8px;color:#b91c1c">Database not connected</h2>'
-       . '<p style="color:#475569">Ekta could not open the MySQL database. Start MySQL (XAMPP / WAMP) and check <b>db_config.php</b>:</p>'
+       . '<p style="color:#475569">HireSwipe could not open the MySQL database. Start MySQL (XAMPP / WAMP) and check <b>db_config.php</b>:</p>'
        . '<p style="background:#f7f6fd;border-radius:12px;padding:12px;font-family:monospace;font-size:14px">host: ' . e($c['host']) . ':' . e($c['port']) . '<br>database: ' . e($c['name']) . '<br>user: ' . e($c['user']) . '</p>'
        . '<p style="color:#64748b;font-size:13px">Error: ' . e($e->getMessage()) . '</p></div></body>';
     exit;
@@ -259,7 +259,7 @@ function e($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 
 function header_html($title) {
     echo '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#5b21b6"><meta name="mobile-web-app-capable" content="yes"><title>'
-        . e($title) . '</title><link rel="stylesheet" href="style.css"></head><body><div class="auth-hero"><div class="hero-logo">🤝</div><h1>Ekta</h1><p>Find the right job. Hire the right people.</p>'
+        . e($title) . '</title><link rel="stylesheet" href="style.css?v=' . (int)@filemtime(__DIR__ . '/style.css') . '"></head><body><div class="auth-hero"><div class="hero-logo">🤝</div><h1>HireSwipe</h1><p class="tagline">Efficient recruitment processes</p><p>Find the right job. Hire the right people.</p>'
         . '<ul class="auth-points"><li><span>🎯</span>Swipe jobs or candidates, just like an app</li><li><span>🗺️</span>Post jobs with a real map location</li><li><span>🎥</span>Schedule and join video interviews</li></ul>'
         . '</div><div class="card"><h2>' . e($title) . '</h2>';
 }
